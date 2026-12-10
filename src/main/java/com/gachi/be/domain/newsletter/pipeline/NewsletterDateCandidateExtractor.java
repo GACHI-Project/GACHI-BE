@@ -35,7 +35,8 @@ public class NewsletterDateCandidateExtractor {
       Pattern.compile(
           "(?<![\\d.])(?<month>1[0-2]|0?[1-9])\\s*\\.\\s*"
               + "(?<day>[12]\\d|3[01]|0?[1-9])\\s*\\.?(?!\\d)");
-  private static final Pattern WEEKDAY_PATTERN = Pattern.compile("^\\s*\\(?([월화수목금토일])(?:요일)?\\)?");
+  private static final Pattern WEEKDAY_PATTERN =
+      Pattern.compile("^\\s*(?:\\(([월화수목금토일])\\)|([월화수목금토일])요일(?![가-힣]))");
 
   public NewsletterDateCandidateExtractor(Clock clock) {
     this.clock = clock;
@@ -91,13 +92,16 @@ public class NewsletterDateCandidateExtractor {
     Matcher matcher = pattern.matcher(text);
     while (matcher.find()) {
       LocalDate date = resolveYearlessDate(text, matcher, explicitDates);
-      addCandidate(
-          candidates,
-          text,
-          matcher.start(),
-          matcher.end(),
-          date,
-          DateCandidateExtractionType.REGEX);
+      if (parseDate("2000", matcher.group("month"), matcher.group("day")) != null) {
+        addCandidate(
+            candidates,
+            text,
+            matcher.start(),
+            matcher.end(),
+            date,
+            DateCandidateExtractionType.REGEX,
+            true);
+      }
     }
   }
 
@@ -112,7 +116,11 @@ public class NewsletterDateCandidateExtractor {
       years.add(explicitDate.getYear() + 1);
     }
     Matcher weekdayMatcher = WEEKDAY_PATTERN.matcher(text.substring(matcher.end()));
-    DayOfWeek weekday = weekdayMatcher.find() ? parseWeekday(weekdayMatcher.group(1)) : null;
+    DayOfWeek weekday =
+        weekdayMatcher.find()
+            ? parseWeekday(
+                weekdayMatcher.group(1) != null ? weekdayMatcher.group(1) : weekdayMatcher.group(2))
+            : null;
     List<LocalDate> possibleDates =
         years.stream()
             .map(
@@ -122,33 +130,26 @@ public class NewsletterDateCandidateExtractor {
     if (possibleDates.isEmpty()) {
       return null;
     }
-    if (explicitDates.isEmpty()) {
-      return null;
-    }
-    // 문서 안의 연도 명시 날짜에 가장 가까운 해를 우선한다. 요일이 있으면 먼저 검증한다.
-    LocalDate closest =
-        possibleDates.stream()
-            .min(
-                Comparator.comparingLong(
-                    date ->
-                        explicitDates.stream()
-                            .mapToLong(
-                                explicit ->
-                                    Math.abs(
-                                        java.time.temporal.ChronoUnit.DAYS.between(explicit, date)))
-                            .min()
-                            .orElse(Long.MAX_VALUE)))
-            .orElse(null);
-    if (closest == null) {
-      return null;
-    }
     long distance =
-        explicitDates.stream()
-            .mapToLong(
-                explicit -> Math.abs(java.time.temporal.ChronoUnit.DAYS.between(explicit, closest)))
+        possibleDates.stream()
+            .mapToLong(date -> distanceToClosest(date, explicitDates))
             .min()
             .orElse(Long.MAX_VALUE);
-    return distance <= 180 ? closest : null;
+    if (distance > 180) {
+      return null;
+    }
+    List<LocalDate> closestDates =
+        possibleDates.stream()
+            .filter(date -> distanceToClosest(date, explicitDates) == distance)
+            .toList();
+    return closestDates.size() == 1 ? closestDates.get(0) : null;
+  }
+
+  private long distanceToClosest(LocalDate date, List<LocalDate> explicitDates) {
+    return explicitDates.stream()
+        .mapToLong(explicit -> Math.abs(java.time.temporal.ChronoUnit.DAYS.between(explicit, date)))
+        .min()
+        .orElse(Long.MAX_VALUE);
   }
 
   private DayOfWeek parseWeekday(String weekday) {
@@ -178,7 +179,19 @@ public class NewsletterDateCandidateExtractor {
       int endOffset,
       LocalDate normalizedDate,
       DateCandidateExtractionType extractionType) {
-    if (normalizedDate == null || hasOverlap(candidates, startOffset, endOffset)) {
+    addCandidate(candidates, text, startOffset, endOffset, normalizedDate, extractionType, false);
+  }
+
+  private void addCandidate(
+      List<ExtractedDateCandidate> candidates,
+      String text,
+      int startOffset,
+      int endOffset,
+      LocalDate normalizedDate,
+      DateCandidateExtractionType extractionType,
+      boolean allowUnresolved) {
+    if ((normalizedDate == null && !allowUnresolved)
+        || hasOverlap(candidates, startOffset, endOffset)) {
       return;
     }
 

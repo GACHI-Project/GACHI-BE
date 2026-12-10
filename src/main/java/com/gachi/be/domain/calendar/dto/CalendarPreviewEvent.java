@@ -35,13 +35,49 @@ public record CalendarPreviewEvent(
     String periodStartAt,
 
     /** startAt에 시각이 명시되지 않았는지 여부. */
-    boolean allDay) {
+    boolean allDay,
+
+    /** 원문에서 확인된 날짜 표현. 연도 미확정 시에도 보존한다. */
+    String sourceDateText,
+
+    /** 원문에서 일정과 날짜를 연결한 근거. */
+    String evidenceText,
+
+    /** 날짜 확인이 필요한 이유 또는 사용자에게 보여줄 질문. */
+    String confirmationQuestion) {
 
   public CalendarPreviewEvent {
     if (startAt == null) {
       startAt = extractedDate;
     }
     allDay = startAt != null && startAt.length() == 10;
+  }
+
+  public CalendarPreviewEvent(
+      String tempEventId,
+      String title,
+      Map<String, String> titleI18n,
+      String extractedDate,
+      boolean isDateExtracted,
+      List<Long> checklistIds,
+      String startAt,
+      String endAt,
+      String periodStartAt,
+      boolean allDay) {
+    this(
+        tempEventId,
+        title,
+        titleI18n,
+        extractedDate,
+        isDateExtracted,
+        checklistIds,
+        startAt,
+        endAt,
+        periodStartAt,
+        allDay,
+        null,
+        null,
+        null);
   }
 
   public CalendarPreviewEvent(

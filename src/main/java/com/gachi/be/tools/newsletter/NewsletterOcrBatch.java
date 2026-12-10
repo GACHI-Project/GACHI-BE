@@ -214,6 +214,9 @@ public class NewsletterOcrBatch {
     String original = refiner.joinPageTexts(pages.stream().map(Page::originalText).toList());
     List<DateCandidate> candidates = new ArrayList<>();
     for (var candidate : extractor.extract(original, referenceDate)) {
+      if (candidate.normalizedDate() == null) {
+        continue;
+      }
       if (!original
           .substring(candidate.startOffset(), candidate.endOffset())
           .equals(candidate.originalText())) {

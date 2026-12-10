@@ -186,7 +186,10 @@ class CalendarRegisterServiceImplTest {
                     "2026-09-18T11:00:00",
                     "2026-09-18T14:00:00",
                     null,
-                    false)));
+                    false,
+                    "9월 18일",
+                    "9월 18일 행사를 진행합니다.",
+                    "날짜를 확인해 주세요.")));
 
     service.updateDates(
         userId,
@@ -205,6 +208,9 @@ class CalendarRegisterServiceImplTest {
     assertThat(updated.startAt()).isEqualTo("2026-09-19T11:00:00");
     assertThat(updated.endAt()).isEqualTo("2026-09-19T14:00:00");
     assertThat(updated.allDay()).isFalse();
+    assertThat(updated.sourceDateText()).isEqualTo("9월 18일");
+    assertThat(updated.evidenceText()).isEqualTo("9월 18일 행사를 진행합니다.");
+    assertThat(updated.confirmationQuestion()).isEqualTo("날짜를 확인해 주세요.");
   }
 
   @Test

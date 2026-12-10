@@ -51,7 +51,31 @@ class NewsletterDateCandidateExtractorTest {
 
     List<ExtractedDateCandidate> candidates = extractor.extract(text, null);
 
-    assertThat(candidates).isEmpty();
+    assertThat(candidates).hasSize(1);
+    assertThat(candidates.get(0).originalText()).isEqualTo("5/10");
+    assertThat(candidates.get(0).normalizedDate()).isNull();
+    assertThat(text.substring(candidates.get(0).startOffset(), candidates.get(0).endOffset()))
+        .isEqualTo("5/10");
+  }
+
+  @Test
+  void doesNotTreatKoreanWordPrefixAsWeekday() {
+    String text = "2026년 5월 1일 안내. 상담은 5월 10일 수업 전에 진행합니다.";
+
+    List<ExtractedDateCandidate> candidates = extractor.extract(text, referenceDate);
+
+    assertThat(candidates.get(1).normalizedDate()).isEqualTo(LocalDate.of(2026, 5, 10));
+  }
+
+  @Test
+  void leavesEquidistantYearsUnresolved() {
+    String text = "2025-05-01, 2026-05-01, 5/10";
+
+    List<ExtractedDateCandidate> candidates = extractor.extract(text, referenceDate);
+
+    assertThat(candidates).hasSize(3);
+    assertThat(candidates.get(2).originalText()).isEqualTo("5/10");
+    assertThat(candidates.get(2).normalizedDate()).isNull();
   }
 
   @Test
