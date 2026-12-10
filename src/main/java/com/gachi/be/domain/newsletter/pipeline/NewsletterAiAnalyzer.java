@@ -321,16 +321,28 @@ public class NewsletterAiAnalyzer {
       ExtractedItem item = savedItem.item();
       String startAt = normalizePreviewValue(item.datetime());
       String extractedDate = normalizePreviewDate(startAt);
-      if (!"confirmed".equalsIgnoreCase(item.dateStatus()) || extractedDate == null) {
+      boolean confirmed = "confirmed".equalsIgnoreCase(item.dateStatus());
+      boolean ambiguous =
+          "ambiguous".equalsIgnoreCase(item.dateStatus())
+              && Boolean.TRUE.equals(item.needsUserConfirmation())
+              && ("schedule".equalsIgnoreCase(item.type())
+                  || "deadline".equalsIgnoreCase(item.type())
+                  || "reminder".equalsIgnoreCase(item.type()));
+      if ((!confirmed && !ambiguous) || (confirmed && extractedDate == null)) {
         continue;
+      }
+      // 불확실한 날짜는 자동 등록 가능한 날짜로 취급하지 않고 수정 대상으로만 노출한다.
+      if (ambiguous) {
+        startAt = null;
+        extractedDate = null;
       }
 
       String endAt =
-          "schedule".equalsIgnoreCase(item.type())
+          confirmed && "schedule".equalsIgnoreCase(item.type())
               ? normalizePreviewValue(item.endDatetime())
               : null;
       String periodStartAt =
-          "deadline".equalsIgnoreCase(item.type())
+          confirmed && "deadline".equalsIgnoreCase(item.type())
               ? normalizePreviewValue(item.periodStartDatetime())
               : null;
 
@@ -343,7 +355,7 @@ public class NewsletterAiAnalyzer {
               trimToMax(titleSource.trim(), CHECKLIST_TEXT_MAX_LENGTH),
               trimI18nValues(item.titleI18n(), CHECKLIST_TEXT_MAX_LENGTH),
               extractedDate,
-              true,
+              confirmed,
               checklistIdList(savedItem.checklists()),
               startAt,
               endAt,

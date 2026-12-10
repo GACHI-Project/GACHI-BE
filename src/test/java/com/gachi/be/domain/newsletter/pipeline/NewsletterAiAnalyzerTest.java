@@ -195,7 +195,7 @@ class NewsletterAiAnalyzerTest {
   }
 
   @Test
-  void analyzeSkipsCalendarPreviewWhenDateIsNotConfirmed() {
+  void analyzeKeepsAmbiguousDateForUserCorrection() {
     Long newsletterId = 14L;
     Newsletter newsletter =
         Newsletter.builder()
@@ -225,7 +225,13 @@ class NewsletterAiAnalyzerTest {
         .thenReturn(new AnalysisResponse("AI 제목", "AI 요약", List.of(item), List.of(), Map.of()));
     newsletterAiAnalyzer.analyze(newsletterId, "원문", "번역문", "KO", List.of());
 
-    verify(calendarPreviewRedisService).deletePreview(newsletterId);
+    verify(calendarPreviewRedisService)
+        .savePreview(eq(newsletterId), previewEventsCaptor.capture());
+    CalendarPreviewEvent preview = previewEventsCaptor.getValue().get(0);
+    assertThat(preview.title()).isEqualTo("신청서 제출");
+    assertThat(preview.extractedDate()).isNull();
+    assertThat(preview.startAt()).isNull();
+    assertThat(preview.isDateExtracted()).isFalse();
   }
 
   @Test

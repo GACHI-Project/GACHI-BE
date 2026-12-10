@@ -3,10 +3,13 @@ package com.gachi.be.domain.newsletter.pipeline;
 import com.gachi.be.domain.newsletter.entity.enums.DateCandidateExtractionType;
 import java.time.Clock;
 import java.time.DateTimeException;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
@@ -28,6 +31,11 @@ public class NewsletterDateCandidateExtractor {
               + "(?<day>[12]\\d|3[01]|0?[1-9])\\s*\\uC77C(?!\\d)");
   private static final Pattern SLASH_MONTH_DAY_PATTERN =
       Pattern.compile("(?<!\\d)(?<month>1[0-2]|0?[1-9])/(?<day>[12]\\d|3[01]|0?[1-9])(?![0-9/])");
+  private static final Pattern DOT_MONTH_DAY_PATTERN =
+      Pattern.compile(
+          "(?<![\\d.])(?<month>1[0-2]|0?[1-9])\\s*\\.\\s*"
+              + "(?<day>[12]\\d|3[01]|0?[1-9])\\s*\\.?(?!\\d)");
+  private static final Pattern WEEKDAY_PATTERN = Pattern.compile("^\\s*\\(?([월화수목금토일])(?:요일)?\\)?");
 
   public NewsletterDateCandidateExtractor(Clock clock) {
     this.clock = clock;
@@ -37,7 +45,7 @@ public class NewsletterDateCandidateExtractor {
    * 날짜 후보를 추출합니다.
    *
    * @param text OCR/번역 파이프라인에서 정제된 가정통신문 텍스트
-   * @param referenceDate 연도가 생략된 날짜에 사용할 기준일
+   * @param referenceDate 이전 호출부와의 호환을 위한 기준일. 연도 추론의 단독 근거로 사용하지 않음
    * @return 문서 등장 순서대로 정렬된 날짜 후보 목록
    */
   public List<ExtractedDateCandidate> extract(String text, LocalDate referenceDate) {
@@ -45,12 +53,15 @@ public class NewsletterDateCandidateExtractor {
       return List.of();
     }
 
-    LocalDate safeReferenceDate = referenceDate != null ? referenceDate : LocalDate.now(clock);
+    // 기준일은 보존하되 문서 내부 근거가 없는 날짜에 업로드 연도를 붙이지 않는다.
     List<ExtractedDateCandidate> candidates = new ArrayList<>();
 
     collectFullDateCandidates(text, candidates);
-    collectYearlessDateCandidates(text, safeReferenceDate, KOREAN_MONTH_DAY_PATTERN, candidates);
-    collectYearlessDateCandidates(text, safeReferenceDate, SLASH_MONTH_DAY_PATTERN, candidates);
+    List<LocalDate> explicitDates =
+        candidates.stream().map(ExtractedDateCandidate::normalizedDate).toList();
+    collectYearlessDateCandidates(text, explicitDates, KOREAN_MONTH_DAY_PATTERN, candidates);
+    collectYearlessDateCandidates(text, explicitDates, SLASH_MONTH_DAY_PATTERN, candidates);
+    collectYearlessDateCandidates(text, explicitDates, DOT_MONTH_DAY_PATTERN, candidates);
 
     return candidates.stream()
         .sorted(Comparator.comparingInt(ExtractedDateCandidate::startOffset))
@@ -74,16 +85,12 @@ public class NewsletterDateCandidateExtractor {
 
   private void collectYearlessDateCandidates(
       String text,
-      LocalDate referenceDate,
+      List<LocalDate> explicitDates,
       Pattern pattern,
       List<ExtractedDateCandidate> candidates) {
     Matcher matcher = pattern.matcher(text);
     while (matcher.find()) {
-      LocalDate date =
-          parseDate(
-              String.valueOf(referenceDate.getYear()),
-              matcher.group("month"),
-              matcher.group("day"));
+      LocalDate date = resolveYearlessDate(text, matcher, explicitDates);
       addCandidate(
           candidates,
           text,
@@ -92,6 +99,68 @@ public class NewsletterDateCandidateExtractor {
           date,
           DateCandidateExtractionType.REGEX);
     }
+  }
+
+  private LocalDate resolveYearlessDate(
+      String text, Matcher matcher, List<LocalDate> explicitDates) {
+    int month = Integer.parseInt(matcher.group("month"));
+    int day = Integer.parseInt(matcher.group("day"));
+    Set<Integer> years = new TreeSet<>();
+    for (LocalDate explicitDate : explicitDates) {
+      years.add(explicitDate.getYear() - 1);
+      years.add(explicitDate.getYear());
+      years.add(explicitDate.getYear() + 1);
+    }
+    Matcher weekdayMatcher = WEEKDAY_PATTERN.matcher(text.substring(matcher.end()));
+    DayOfWeek weekday = weekdayMatcher.find() ? parseWeekday(weekdayMatcher.group(1)) : null;
+    List<LocalDate> possibleDates =
+        years.stream()
+            .map(
+                year -> parseDate(String.valueOf(year), String.valueOf(month), String.valueOf(day)))
+            .filter(date -> date != null && (weekday == null || date.getDayOfWeek() == weekday))
+            .toList();
+    if (possibleDates.isEmpty()) {
+      return null;
+    }
+    if (explicitDates.isEmpty()) {
+      return null;
+    }
+    // 문서 안의 연도 명시 날짜에 가장 가까운 해를 우선한다. 요일이 있으면 먼저 검증한다.
+    LocalDate closest =
+        possibleDates.stream()
+            .min(
+                Comparator.comparingLong(
+                    date ->
+                        explicitDates.stream()
+                            .mapToLong(
+                                explicit ->
+                                    Math.abs(
+                                        java.time.temporal.ChronoUnit.DAYS.between(explicit, date)))
+                            .min()
+                            .orElse(Long.MAX_VALUE)))
+            .orElse(null);
+    if (closest == null) {
+      return null;
+    }
+    long distance =
+        explicitDates.stream()
+            .mapToLong(
+                explicit -> Math.abs(java.time.temporal.ChronoUnit.DAYS.between(explicit, closest)))
+            .min()
+            .orElse(Long.MAX_VALUE);
+    return distance <= 180 ? closest : null;
+  }
+
+  private DayOfWeek parseWeekday(String weekday) {
+    return switch (weekday) {
+      case "월" -> DayOfWeek.MONDAY;
+      case "화" -> DayOfWeek.TUESDAY;
+      case "수" -> DayOfWeek.WEDNESDAY;
+      case "목" -> DayOfWeek.THURSDAY;
+      case "금" -> DayOfWeek.FRIDAY;
+      case "토" -> DayOfWeek.SATURDAY;
+      default -> DayOfWeek.SUNDAY;
+    };
   }
 
   private LocalDate parseDate(String year, String month, String day) {
