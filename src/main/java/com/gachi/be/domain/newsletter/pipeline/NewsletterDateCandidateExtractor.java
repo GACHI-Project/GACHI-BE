@@ -36,7 +36,7 @@ public class NewsletterDateCandidateExtractor {
           "(?<![\\d.])(?<month>1[0-2]|0?[1-9])\\s*\\.\\s*"
               + "(?<day>[12]\\d|3[01]|0?[1-9])\\s*\\.?(?!\\d)");
   private static final Pattern WEEKDAY_PATTERN =
-      Pattern.compile("^\\s*(?:\\(([월화수목금토일])\\)|([월화수목금토일])요일(?![가-힣]))");
+      Pattern.compile("^\\s*(?:\\(([월화수목금토일])(?:요일)?\\)|([월화수목금토일])요일)");
 
   public NewsletterDateCandidateExtractor(Clock clock) {
     this.clock = clock;

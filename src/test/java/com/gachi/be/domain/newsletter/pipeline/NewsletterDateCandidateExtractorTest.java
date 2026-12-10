@@ -68,6 +68,18 @@ class NewsletterDateCandidateExtractorTest {
   }
 
   @Test
+  void recognizesFullWeekdayWithParticleOrParentheses() {
+    for (String suffix : List.of("수요일에", "(수요일)")) {
+      String text = "2026년 5월 1일 안내. 상담은 5월 10일 " + suffix + " 진행합니다.";
+
+      List<ExtractedDateCandidate> candidates = extractor.extract(text, referenceDate);
+
+      assertThat(candidates.get(1).originalText()).isEqualTo("5월 10일");
+      assertThat(candidates.get(1).normalizedDate()).isNull();
+    }
+  }
+
+  @Test
   void leavesEquidistantYearsUnresolved() {
     String text = "2025-05-01, 2026-05-01, 5/10";
 

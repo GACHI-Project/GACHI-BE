@@ -249,11 +249,6 @@ public class AiNewsletterClient {
     List<DateCandidateRequest> requests = new ArrayList<>();
     for (int i = 0; i < dateCandidates.size(); i++) {
       NewsletterDateCandidate candidate = dateCandidates.get(i);
-      // AI 후보 계약은 normalizedDate가 필수다. 미확정 원문 후보는 BE에 보존하고
-      // AI에는 originalText로 전달해 확인 대상으로 판단하도록 한다.
-      if (candidate.normalizedDate() == null) {
-        continue;
-      }
       requests.add(
           new DateCandidateRequest(
               "dc_" + (i + 1),

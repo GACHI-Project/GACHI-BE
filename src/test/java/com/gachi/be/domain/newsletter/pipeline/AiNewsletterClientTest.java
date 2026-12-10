@@ -103,7 +103,8 @@ class AiNewsletterClientTest {
     assertThat(response.items()).hasSize(1);
     assertThat(response.items().get(0).title()).isEqualTo("동의서 제출");
     assertThat(requestBody.get()).contains("\"documents\":[]");
-    assertThat(requestBody.get()).contains("\"dateCandidates\":[]");
+    assertThat(requestBody.get()).contains("\"originalText\":\"5/10\"");
+    assertThat(requestBody.get()).contains("\"normalizedDate\":null");
   }
 
   // 원본 문서가 페이지 순서대로 Presigned URL, 파일명, 형식과 함께 전송되는지 검증
