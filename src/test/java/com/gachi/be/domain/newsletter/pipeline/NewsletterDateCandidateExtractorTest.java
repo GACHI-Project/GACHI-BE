@@ -46,29 +46,66 @@ class NewsletterDateCandidateExtractorTest {
   }
 
   @Test
-  void usesConfiguredClockWhenReferenceDateIsNull() {
+  void doesNotUseUploadYearWithoutDocumentEvidence() {
     String text = "상담은 5/10에 진행됩니다.";
 
     List<ExtractedDateCandidate> candidates = extractor.extract(text, null);
 
-    assertThat(candidates)
-        .extracting(ExtractedDateCandidate::normalizedDate)
-        .containsExactly(LocalDate.of(2026, 5, 10));
+    assertThat(candidates).hasSize(1);
+    assertThat(candidates.get(0).originalText()).isEqualTo("5/10");
+    assertThat(candidates.get(0).normalizedDate()).isNull();
+    assertThat(text.substring(candidates.get(0).startOffset(), candidates.get(0).endOffset()))
+        .isEqualTo("5/10");
+  }
+
+  @Test
+  void doesNotTreatKoreanWordPrefixAsWeekday() {
+    String text = "2026년 5월 1일 안내. 상담은 5월 10일 수업 전에 진행합니다.";
+
+    List<ExtractedDateCandidate> candidates = extractor.extract(text, referenceDate);
+
+    assertThat(candidates.get(1).normalizedDate()).isEqualTo(LocalDate.of(2026, 5, 10));
+  }
+
+  @Test
+  void recognizesFullWeekdayWithParticleOrParentheses() {
+    for (String suffix : List.of("수요일에", "(수요일)")) {
+      String text = "2026년 5월 1일 안내. 상담은 5월 10일 " + suffix + " 진행합니다.";
+
+      List<ExtractedDateCandidate> candidates = extractor.extract(text, referenceDate);
+
+      assertThat(candidates.get(1).originalText()).isEqualTo("5월 10일");
+      assertThat(candidates.get(1).normalizedDate()).isNull();
+    }
+  }
+
+  @Test
+  void leavesEquidistantYearsUnresolved() {
+    String text = "2025-05-01, 2026-05-01, 5/10";
+
+    List<ExtractedDateCandidate> candidates = extractor.extract(text, referenceDate);
+
+    assertThat(candidates).hasSize(3);
+    assertThat(candidates.get(2).originalText()).isEqualTo("5/10");
+    assertThat(candidates.get(2).normalizedDate()).isNull();
   }
 
   @Test
   void storesEachDateExpressionAsIndependentCandidate() {
-    String text = "장학금 신청은 5월 10일 접수 시작, 5월 13일 접수 종료입니다. 동의서는 5월 15일까지 제출해 주세요.";
+    String text = "2026년 5월 1일 안내. 장학금 신청은 5월 10일 접수 시작, 5월 13일 접수 종료입니다. 동의서는 5월 15일까지 제출해 주세요.";
 
     List<ExtractedDateCandidate> candidates = extractor.extract(text, referenceDate);
 
     assertThat(candidates)
         .extracting(ExtractedDateCandidate::originalText)
-        .containsExactly("5월 10일", "5월 13일", "5월 15일");
+        .containsExactly("2026년 5월 1일", "5월 10일", "5월 13일", "5월 15일");
     assertThat(candidates)
         .extracting(ExtractedDateCandidate::normalizedDate)
         .containsExactly(
-            LocalDate.of(2026, 5, 10), LocalDate.of(2026, 5, 13), LocalDate.of(2026, 5, 15));
+            LocalDate.of(2026, 5, 1),
+            LocalDate.of(2026, 5, 10),
+            LocalDate.of(2026, 5, 13),
+            LocalDate.of(2026, 5, 15));
   }
 
   @Test
@@ -91,12 +128,48 @@ class NewsletterDateCandidateExtractorTest {
 
   @Test
   void keepsSourceOffsetsForLaterMatching() {
-    String text = "가정통신문 안내\n5월 10일까지 신청서를 제출해 주세요.";
+    String text = "2026년 5월 1일 가정통신문 안내\n5월 10일까지 신청서를 제출해 주세요.";
 
     List<ExtractedDateCandidate> candidates = extractor.extract(text, referenceDate);
 
-    ExtractedDateCandidate candidate = candidates.get(0);
+    ExtractedDateCandidate candidate = candidates.get(1);
     assertThat(text.substring(candidate.startOffset(), candidate.endOffset()))
         .isEqualTo(candidate.originalText());
+  }
+
+  @Test
+  void infersPreviousYearFromDocumentDatesAndWeekday() {
+    String text =
+        "운영 기간: 2026. 01. 12.(월) ~ 2026. 02. 27.(금)\n" + "12월 11일(목)까지 신청서를 제출해 주세요.\n2025. 12. 8.";
+
+    List<ExtractedDateCandidate> candidates = extractor.extract(text, LocalDate.of(2026, 12, 10));
+
+    assertThat(candidates)
+        .filteredOn(candidate -> candidate.originalText().contains("12월 11일"))
+        .extracting(ExtractedDateCandidate::normalizedDate)
+        .containsExactly(LocalDate.of(2025, 12, 11));
+  }
+
+  @Test
+  void extractsStandaloneDotMonthDayWithDocumentYear() {
+    String text = "2026. 11. 1. 안내문. 11. 5.(목) 행사에 참석해 주세요.";
+
+    List<ExtractedDateCandidate> candidates = extractor.extract(text, referenceDate);
+
+    assertThat(candidates)
+        .filteredOn(candidate -> candidate.originalText().startsWith("11. 5"))
+        .extracting(ExtractedDateCandidate::normalizedDate)
+        .containsExactly(LocalDate.of(2026, 11, 5));
+  }
+
+  @Test
+  void explicitDateIsPreservedForAiWeekdayValidation() {
+    String text = "2026. 11. 6.(목) 창의과학대회 안내";
+
+    List<ExtractedDateCandidate> candidates = extractor.extract(text, referenceDate);
+
+    assertThat(candidates)
+        .extracting(ExtractedDateCandidate::originalText)
+        .containsExactly("2026. 11. 6");
   }
 }

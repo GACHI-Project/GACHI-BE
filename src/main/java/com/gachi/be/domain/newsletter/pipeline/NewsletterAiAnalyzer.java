@@ -6,6 +6,7 @@ import com.gachi.be.domain.checklist.entity.Checklist;
 import com.gachi.be.domain.checklist.entity.enums.ChecklistType;
 import com.gachi.be.domain.checklist.repository.ChecklistRepository;
 import com.gachi.be.domain.newsletter.entity.Newsletter;
+import com.gachi.be.domain.newsletter.entity.NewsletterDateCandidate;
 import com.gachi.be.domain.newsletter.pipeline.AiNewsletterClient.AnalysisResponse;
 import com.gachi.be.domain.newsletter.pipeline.AiNewsletterClient.DocumentSource;
 import com.gachi.be.domain.newsletter.pipeline.AiNewsletterClient.ExtractedItem;
@@ -67,7 +68,7 @@ public class NewsletterAiAnalyzer {
     List<SavedExtractedItem> savedItems =
         saveExtractedItems(newsletterId, newsletter.getUserId(), items, displayTexts, language);
     try {
-      saveCalendarPreview(newsletterId, savedItems, displayTexts);
+      saveCalendarPreview(newsletterId, savedItems, displayTexts, newsletter.getDateCandidates());
     } catch (RuntimeException e) {
       log.warn(
           "[AiAnalyzer] 캘린더 preview 저장 실패. 분석 결과 저장은 계속 진행합니다. newsletterId={}", newsletterId, e);
@@ -314,23 +315,38 @@ public class NewsletterAiAnalyzer {
   }
 
   private void saveCalendarPreview(
-      Long newsletterId, List<SavedExtractedItem> savedItems, Map<String, String> displayTexts) {
+      Long newsletterId,
+      List<SavedExtractedItem> savedItems,
+      Map<String, String> displayTexts,
+      List<NewsletterDateCandidate> dateCandidates) {
     List<CalendarPreviewEvent> previewEvents = new ArrayList<>();
 
     for (SavedExtractedItem savedItem : savedItems) {
       ExtractedItem item = savedItem.item();
       String startAt = normalizePreviewValue(item.datetime());
       String extractedDate = normalizePreviewDate(startAt);
-      if (!"confirmed".equalsIgnoreCase(item.dateStatus()) || extractedDate == null) {
+      boolean confirmed = "confirmed".equalsIgnoreCase(item.dateStatus());
+      boolean ambiguous =
+          "ambiguous".equalsIgnoreCase(item.dateStatus())
+              && Boolean.TRUE.equals(item.needsUserConfirmation())
+              && ("schedule".equalsIgnoreCase(item.type())
+                  || "deadline".equalsIgnoreCase(item.type())
+                  || "reminder".equalsIgnoreCase(item.type()));
+      if ((!confirmed && !ambiguous) || (confirmed && extractedDate == null)) {
         continue;
+      }
+      // 불확실한 날짜는 자동 등록 가능한 날짜로 취급하지 않고 수정 대상으로만 노출한다.
+      if (ambiguous) {
+        startAt = null;
+        extractedDate = null;
       }
 
       String endAt =
-          "schedule".equalsIgnoreCase(item.type())
+          confirmed && "schedule".equalsIgnoreCase(item.type())
               ? normalizePreviewValue(item.endDatetime())
               : null;
       String periodStartAt =
-          "deadline".equalsIgnoreCase(item.type())
+          confirmed && "deadline".equalsIgnoreCase(item.type())
               ? normalizePreviewValue(item.periodStartDatetime())
               : null;
 
@@ -343,12 +359,15 @@ public class NewsletterAiAnalyzer {
               trimToMax(titleSource.trim(), CHECKLIST_TEXT_MAX_LENGTH),
               trimI18nValues(item.titleI18n(), CHECKLIST_TEXT_MAX_LENGTH),
               extractedDate,
-              true,
+              confirmed,
               checklistIdList(savedItem.checklists()),
               startAt,
               endAt,
               periodStartAt,
-              false));
+              false,
+              sourceDateText(item, dateCandidates),
+              item.evidenceText(),
+              ambiguous ? item.confirmationQuestion() : null));
     }
 
     if (previewEvents.isEmpty()) {
@@ -361,6 +380,22 @@ public class NewsletterAiAnalyzer {
     calendarPreviewRedisService.savePreview(newsletterId, previewEvents);
     log.debug(
         "[AiAnalyzer] 캘린더 preview {}개 저장 완료. newsletterId={}", previewEvents.size(), newsletterId);
+  }
+
+  private String sourceDateText(ExtractedItem item, List<NewsletterDateCandidate> dateCandidates) {
+    if (item.selectedDateCandidate() != null) {
+      return item.selectedDateCandidate().originalText();
+    }
+    if (item.evidenceText() == null || dateCandidates == null) {
+      return null;
+    }
+    List<String> matchingDates =
+        dateCandidates.stream()
+            .map(NewsletterDateCandidate::originalText)
+            .filter(value -> value != null && item.evidenceText().contains(value))
+            .distinct()
+            .toList();
+    return matchingDates.size() == 1 ? matchingDates.get(0) : null;
   }
 
   private String normalizePreviewDate(String value) {

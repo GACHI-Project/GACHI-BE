@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.gachi.be.domain.newsletter.entity.NewsletterDateCandidate;
+import com.gachi.be.domain.newsletter.entity.enums.DateCandidateExtractionType;
 import com.gachi.be.domain.newsletter.pipeline.AiNewsletterClient.AnalysisResponse;
 import com.gachi.be.domain.newsletter.pipeline.AiNewsletterClient.DocumentSource;
 import com.gachi.be.file.config.S3Properties;
@@ -85,7 +87,14 @@ class AiNewsletterClientTest {
 
     AiNewsletterClient client = newClient(3);
 
-    AnalysisResponse response = client.analyze("원문", "번역문", "KO", List.of(), List.of());
+    AnalysisResponse response =
+        client.analyze(
+            "원문",
+            "번역문",
+            "KO",
+            List.of(
+                new NewsletterDateCandidate("5/10", null, 0, 4, DateCandidateExtractionType.REGEX)),
+            List.of());
 
     assertThat(requestPath.get()).isEqualTo("/ai/newsletters/analyze");
     assertThat(requestBody.get()).contains("\"originalText\":\"원문\"");
@@ -94,6 +103,8 @@ class AiNewsletterClientTest {
     assertThat(response.items()).hasSize(1);
     assertThat(response.items().get(0).title()).isEqualTo("동의서 제출");
     assertThat(requestBody.get()).contains("\"documents\":[]");
+    assertThat(requestBody.get()).contains("\"originalText\":\"5/10\"");
+    assertThat(requestBody.get()).contains("\"normalizedDate\":null");
   }
 
   // 원본 문서가 페이지 순서대로 Presigned URL, 파일명, 형식과 함께 전송되는지 검증

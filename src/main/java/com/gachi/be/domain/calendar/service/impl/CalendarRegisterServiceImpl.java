@@ -126,7 +126,10 @@ public class CalendarRegisterServiceImpl implements CalendarRegisterService {
                         correctedStart,
                         correctedEnd,
                         periodStart,
-                        false);
+                        false,
+                        event.sourceDateText(),
+                        event.evidenceText(),
+                        event.confirmationQuestion());
                   }
                   return event;
                 })

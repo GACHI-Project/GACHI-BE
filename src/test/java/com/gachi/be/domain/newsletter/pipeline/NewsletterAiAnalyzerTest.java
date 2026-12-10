@@ -15,6 +15,8 @@ import com.gachi.be.domain.calendar.service.CalendarPreviewRedisService;
 import com.gachi.be.domain.checklist.entity.Checklist;
 import com.gachi.be.domain.checklist.repository.ChecklistRepository;
 import com.gachi.be.domain.newsletter.entity.Newsletter;
+import com.gachi.be.domain.newsletter.entity.NewsletterDateCandidate;
+import com.gachi.be.domain.newsletter.entity.enums.DateCandidateExtractionType;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterStatus;
 import com.gachi.be.domain.newsletter.pipeline.AiNewsletterClient.AnalysisResponse;
 import com.gachi.be.domain.newsletter.pipeline.AiNewsletterClient.ConversationTopicItem;
@@ -195,7 +197,7 @@ class NewsletterAiAnalyzerTest {
   }
 
   @Test
-  void analyzeSkipsCalendarPreviewWhenDateIsNotConfirmed() {
+  void analyzeKeepsAmbiguousDateForUserCorrection() {
     Long newsletterId = 14L;
     Newsletter newsletter =
         Newsletter.builder()
@@ -205,6 +207,9 @@ class NewsletterAiAnalyzerTest {
             .status(NewsletterStatus.PROCESSING)
             .language("KO")
             .build();
+    newsletter.replaceDateCandidates(
+        List.of(
+            new NewsletterDateCandidate("5월 10일", null, 0, 6, DateCandidateExtractionType.REGEX)));
 
     ExtractedItem item =
         new ExtractedItem(
@@ -213,19 +218,28 @@ class NewsletterAiAnalyzerTest {
             null,
             "2026-05-25",
             "Asia/Seoul",
-            "체험학습 3일 전까지 신청서를 제출해 주세요.",
+            "5월 10일까지 신청서를 제출해 주세요.",
             "ambiguous",
             0.7,
             true,
-            "체험학습 날짜를 확인해 주세요.",
+            "제출일을 확인해 주세요.",
             List.of());
 
     when(newsletterRepository.findById(newsletterId)).thenReturn(Optional.of(newsletter));
-    when(aiNewsletterClient.analyze("원문", "번역문", "KO", List.of(), List.of()))
+    when(aiNewsletterClient.analyze("원문", "번역문", "KO", newsletter.getDateCandidates(), List.of()))
         .thenReturn(new AnalysisResponse("AI 제목", "AI 요약", List.of(item), List.of(), Map.of()));
     newsletterAiAnalyzer.analyze(newsletterId, "원문", "번역문", "KO", List.of());
 
-    verify(calendarPreviewRedisService).deletePreview(newsletterId);
+    verify(calendarPreviewRedisService)
+        .savePreview(eq(newsletterId), previewEventsCaptor.capture());
+    CalendarPreviewEvent preview = previewEventsCaptor.getValue().get(0);
+    assertThat(preview.title()).isEqualTo("신청서 제출");
+    assertThat(preview.extractedDate()).isNull();
+    assertThat(preview.startAt()).isNull();
+    assertThat(preview.isDateExtracted()).isFalse();
+    assertThat(preview.sourceDateText()).isEqualTo("5월 10일");
+    assertThat(preview.evidenceText()).isEqualTo("5월 10일까지 신청서를 제출해 주세요.");
+    assertThat(preview.confirmationQuestion()).isEqualTo("제출일을 확인해 주세요.");
   }
 
   @Test
