@@ -223,7 +223,7 @@ public class NewsletterOcrBatch {
           new DateCandidate(
               "dc_" + (candidates.size() + 1),
               candidate.originalText(),
-              candidate.normalizedDate().toString(),
+              candidate.normalizedDate() != null ? candidate.normalizedDate().toString() : null,
               candidate.startOffset(),
               candidate.endOffset(),
               candidate.extractionType().name()));
