@@ -126,6 +126,7 @@ class SchoolScheduleQueryServiceImplTest {
                 schedule("여름방학식", LocalDate.of(2026, 7, 24)),
                 schedule("여름방학", LocalDate.of(2026, 7, 27)),
                 schedule("겨울방학", LocalDate.of(2026, 8, 1)),
+                schedule("학년말방학", LocalDate.of(2026, 8, 2)),
                 schedule("개학일", LocalDate.of(2026, 8, 24))));
 
     var response = service.getSchoolSchedules(10L, fromDate, toDate);
