@@ -26,7 +26,7 @@ import org.springframework.util.StringUtils;
 public class SchoolScheduleQueryServiceImpl implements SchoolScheduleQueryService {
   private static final long MAX_SCHOOL_SCHEDULE_RANGE_DAYS = 366L;
   private static final Set<String> EXCLUDED_EVENT_NAMES =
-      Set.of("토요휴업일", "토요공휴일", "토요휴무일", "여름방학", "겨울방학", "봄방학");
+      Set.of("토요휴업일", "토요공휴일", "토요휴무일", "여름방학", "겨울방학", "봄방학", "학년말방학");
   private static final Set<String> COMMON_HOLIDAY_KEYWORDS =
       Set.of(
           "공휴일",
