@@ -7,6 +7,7 @@ import com.gachi.be.domain.newsletter.entity.enums.NewsletterPausedReason;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterPausedStage;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterSourceType;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterStatus;
+import com.gachi.be.domain.newsletter.entity.enums.ProcessingStage;
 import java.util.List;
 import java.util.Objects;
 
@@ -21,6 +22,7 @@ import java.util.Objects;
 @JsonInclude(JsonInclude.Include.NON_NULL) // null인 필드는 JSON 응답에서 제외
 public record NewsletterStatusResponse(
     NewsletterStatus status,
+    ProcessingStage processingStage,
     int progressPercent,
     String progressMessage,
     String errorMessage,
@@ -37,7 +39,7 @@ public record NewsletterStatusResponse(
     Boolean skippable) {
 
   /**
-   * 분석 상태에 따라 적절한 진행률과 에러메시지를 자동 계산하는 팩토리 메서드. TODO: 현재는 고정값으로 처리, 추후 AI 서버에서 단계별 진행률을 받아 세분화 예정
+   * 분석 상태에 따라 적절한 진행률과 에러메시지를 자동 계산하는 팩토리 메서드.
    *
    * <p>페이지 정보 없이 호출하면 페이지 목록이 빈 것으로 보고 계산한다. (기존 호출부/테스트 호환용)
    */
@@ -55,10 +57,13 @@ public record NewsletterStatusResponse(
             ? null
             : (int) pages.stream().filter(page -> page.getStatus().isFinished()).count();
 
+    ProcessingStage stage =
+        Objects.requireNonNullElse(newsletter.getProcessingStage(), ProcessingStage.PREPARING);
     return switch (status) {
       case PENDING ->
           new NewsletterStatusResponse(
               status,
+              null,
               0,
               "문서를 준비하고 있어요",
               null,
@@ -76,8 +81,9 @@ public record NewsletterStatusResponse(
       case PROCESSING ->
           new NewsletterStatusResponse(
               status,
-              60,
-              "텍스트를 인식하고 번역하고 있어요",
+              stage,
+              stage.getPercent(),
+              stage.getMessage(),
               null,
               null,
               false,
@@ -94,6 +100,7 @@ public record NewsletterStatusResponse(
       case COMPLETED ->
           new NewsletterStatusResponse(
               status,
+              null,
               100,
               "분석이 완료되었어요",
               null,
@@ -111,6 +118,7 @@ public record NewsletterStatusResponse(
       case FAILED ->
           new NewsletterStatusResponse(
               status,
+              null,
               0,
               null,
               "분석 중 오류가 발생했어요. 다시 분석을 시도할 수 있어요.",
@@ -149,11 +157,12 @@ public record NewsletterStatusResponse(
     boolean skippable = pausedPage != null && pausedPage.isSkippable();
     int progressPercent =
         totalPages != null && totalPages > 0 && processedPages != null
-            ? processedPages * 100 / totalPages
+            ? Math.min(99, processedPages * 100 / totalPages)
             : 0;
 
     return new NewsletterStatusResponse(
         NewsletterStatus.PAUSED,
+        null,
         progressPercent,
         pausedPageNo != null && totalPages != null
             ? pausedPageNo + " / " + totalPages + " 페이지에서 멈췄어요"

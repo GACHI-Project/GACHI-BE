@@ -4,6 +4,7 @@ import com.gachi.be.domain.newsletter.entity.enums.NewsletterPausedReason;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterPausedStage;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterSourceType;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterStatus;
+import com.gachi.be.domain.newsletter.entity.enums.ProcessingStage;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -69,6 +70,16 @@ public class Newsletter {
   @Enumerated(EnumType.STRING)
   @Column(nullable = false, length = 20)
   private NewsletterStatus status;
+
+  @Enumerated(EnumType.STRING)
+  @Column(name = "processing_stage", length = 32)
+  private ProcessingStage processingStage;
+
+  public void changeProcessingStage(ProcessingStage stage) {
+    if (status == NewsletterStatus.PROCESSING) {
+      this.processingStage = stage;
+    }
+  }
 
   @Column(name = "is_saved", nullable = false)
   private boolean saved = true;
@@ -241,6 +252,7 @@ public class Newsletter {
   /** AI 분석 시작 시 PROCESSING 상태로 전환합니다. */
   public void startProcessing() {
     this.status = NewsletterStatus.PROCESSING;
+    this.processingStage = ProcessingStage.PREPARING;
     this.failureStage = null;
     this.failureReason = null;
     clearPause();

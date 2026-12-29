@@ -5,6 +5,7 @@ import com.gachi.be.domain.newsletter.entity.Newsletter;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterPausedReason;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterPausedStage;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterStatus;
+import com.gachi.be.domain.newsletter.entity.enums.ProcessingStage;
 import com.gachi.be.domain.newsletter.repository.NewsletterRepository;
 import com.gachi.be.domain.notification.entity.enums.NotificationLevel;
 import com.gachi.be.domain.notification.entity.enums.NotificationType;
@@ -42,6 +43,13 @@ public class NewsletterPipelineStatusService {
   private final ChildRepository childRepository;
   private final PlatformTransactionManager transactionManager;
   private final NewsletterContentHasher newsletterContentHasher;
+
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  public void markStage(Long newsletterId, ProcessingStage stage) {
+    newsletterRepository
+        .findByIdForUpdate(newsletterId)
+        .ifPresent(newsletter -> newsletter.changeProcessingStage(stage));
+  }
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public void markProcessing(Long newsletterId) {

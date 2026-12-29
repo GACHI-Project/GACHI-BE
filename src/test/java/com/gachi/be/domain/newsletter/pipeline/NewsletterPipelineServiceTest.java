@@ -20,6 +20,7 @@ import com.gachi.be.domain.newsletter.entity.enums.NewsletterPageStatus;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterPausedReason;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterPausedStage;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterStatus;
+import com.gachi.be.domain.newsletter.entity.enums.ProcessingStage;
 import com.gachi.be.domain.newsletter.pipeline.ClovaOcrClient.OcrField;
 import com.gachi.be.domain.newsletter.pipeline.ClovaOcrClient.OcrPageResult;
 import com.gachi.be.domain.newsletter.pipeline.NewsletterAiAnalyzer.AiAnalysisResult;
@@ -150,6 +151,8 @@ class NewsletterPipelineServiceTest {
 
     verify(clovaOcrClient, never()).callOcrPages(anyString(), anyString());
     verify(papagoTranslateClient, times(2)).translate("가정통신문 원문", "VI");
+    verify(newsletterPipelineStatusService, never()).markStage(NEWSLETTER_ID, ProcessingStage.OCR);
+    verify(newsletterPipelineStatusService).markStage(NEWSLETTER_ID, ProcessingStage.TRANSLATION);
     verify(newsletterPageService).markTranslationFailed(PAGE_ID);
     verify(newsletterPipelineStatusService)
         .markPaused(
@@ -185,7 +188,10 @@ class NewsletterPipelineServiceTest {
     pipelineService.runPipeline(NEWSLETTER_ID);
 
     verify(newsletterPageService).completeOcr(eq(PAGE_ID), eq("가정통신문"), eq("가정통신문"), anyList());
-    // 한국어 사용자는 번역 없이 페이지 완료
+    verify(newsletterPipelineStatusService).markStage(NEWSLETTER_ID, ProcessingStage.OCR);
+    verify(newsletterPipelineStatusService, never())
+        .markStage(NEWSLETTER_ID, ProcessingStage.TRANSLATION);
+    verify(newsletterPipelineStatusService).markStage(NEWSLETTER_ID, ProcessingStage.ANALYSIS);
     verify(newsletterPageService).completeTranslation(PAGE_ID, null, null);
     verify(papagoTranslateClient, never()).translate(anyString(), anyString());
     verify(newsletterAiAnalyzer, times(1))
