@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.Getter;
@@ -75,8 +76,11 @@ public class Newsletter {
   @Column(name = "processing_stage", length = 32)
   private ProcessingStage processingStage;
 
-  public void changeProcessingStage(ProcessingStage stage) {
-    if (status == NewsletterStatus.PROCESSING) {
+  @Column(name = "processing_run_id")
+  private UUID processingRunId;
+
+  public void changeProcessingStage(UUID runId, ProcessingStage stage) {
+    if (status == NewsletterStatus.PROCESSING && runId != null && runId.equals(processingRunId)) {
       this.processingStage = stage;
     }
   }
@@ -253,6 +257,7 @@ public class Newsletter {
   public void startProcessing() {
     this.status = NewsletterStatus.PROCESSING;
     this.processingStage = ProcessingStage.PREPARING;
+    this.processingRunId = UUID.randomUUID();
     this.failureStage = null;
     this.failureReason = null;
     clearPause();

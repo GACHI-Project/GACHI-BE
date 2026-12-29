@@ -15,6 +15,7 @@ import com.gachi.be.domain.notification.service.NotificationTemplateKey;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -45,21 +46,23 @@ public class NewsletterPipelineStatusService {
   private final NewsletterContentHasher newsletterContentHasher;
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public void markStage(Long newsletterId, ProcessingStage stage) {
+  public void markStage(Long newsletterId, UUID runId, ProcessingStage stage) {
     newsletterRepository
         .findByIdForUpdate(newsletterId)
-        .ifPresent(newsletter -> newsletter.changeProcessingStage(stage));
+        .ifPresent(newsletter -> newsletter.changeProcessingStage(runId, stage));
   }
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public void markProcessing(Long newsletterId) {
-    newsletterRepository
-        .findById(newsletterId)
-        .ifPresent(
+  public UUID markProcessing(Long newsletterId) {
+    return newsletterRepository
+        .findByIdForUpdate(newsletterId)
+        .filter(newsletter -> newsletter.getStatus() == NewsletterStatus.PENDING)
+        .map(
             newsletter -> {
               newsletter.startProcessing();
-              newsletterRepository.save(newsletter);
-            });
+              return newsletter.getProcessingRunId();
+            })
+        .orElse(null);
   }
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)

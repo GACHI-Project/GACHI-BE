@@ -34,6 +34,7 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -151,8 +152,10 @@ class NewsletterPipelineServiceTest {
 
     verify(clovaOcrClient, never()).callOcrPages(anyString(), anyString());
     verify(papagoTranslateClient, times(2)).translate("가정통신문 원문", "VI");
-    verify(newsletterPipelineStatusService, never()).markStage(NEWSLETTER_ID, ProcessingStage.OCR);
-    verify(newsletterPipelineStatusService).markStage(NEWSLETTER_ID, ProcessingStage.TRANSLATION);
+    verify(newsletterPipelineStatusService, never())
+        .markStage(NEWSLETTER_ID, RUN_ID, ProcessingStage.OCR);
+    verify(newsletterPipelineStatusService)
+        .markStage(NEWSLETTER_ID, RUN_ID, ProcessingStage.TRANSLATION);
     verify(newsletterPageService).markTranslationFailed(PAGE_ID);
     verify(newsletterPipelineStatusService)
         .markPaused(
@@ -188,10 +191,11 @@ class NewsletterPipelineServiceTest {
     pipelineService.runPipeline(NEWSLETTER_ID);
 
     verify(newsletterPageService).completeOcr(eq(PAGE_ID), eq("가정통신문"), eq("가정통신문"), anyList());
-    verify(newsletterPipelineStatusService).markStage(NEWSLETTER_ID, ProcessingStage.OCR);
+    verify(newsletterPipelineStatusService).markStage(NEWSLETTER_ID, RUN_ID, ProcessingStage.OCR);
     verify(newsletterPipelineStatusService, never())
-        .markStage(NEWSLETTER_ID, ProcessingStage.TRANSLATION);
-    verify(newsletterPipelineStatusService).markStage(NEWSLETTER_ID, ProcessingStage.ANALYSIS);
+        .markStage(NEWSLETTER_ID, RUN_ID, ProcessingStage.TRANSLATION);
+    verify(newsletterPipelineStatusService)
+        .markStage(NEWSLETTER_ID, RUN_ID, ProcessingStage.ANALYSIS);
     verify(newsletterPageService).completeTranslation(PAGE_ID, null, null);
     verify(papagoTranslateClient, never()).translate(anyString(), anyString());
     verify(newsletterAiAnalyzer, times(1))
@@ -203,7 +207,10 @@ class NewsletterPipelineServiceTest {
         .markPaused(anyLong(), anyInt(), any(), any(), any(), any(), any());
   }
 
+  private static final UUID RUN_ID = UUID.randomUUID();
+
   private void givenNewsletter(String fileKey, String language) {
+    when(newsletterPipelineStatusService.markProcessing(NEWSLETTER_ID)).thenReturn(RUN_ID);
     Newsletter newsletter =
         Newsletter.builder()
             .userId(10L)

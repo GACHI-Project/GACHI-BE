@@ -85,7 +85,7 @@ class NewsletterStatusResponseTest {
     assertThat(afterRetry.skippable()).isTrue();
 
     newsletter.startProcessing();
-    newsletter.changeProcessingStage(ProcessingStage.OCR);
+    newsletter.changeProcessingStage(newsletter.getProcessingRunId(), ProcessingStage.OCR);
     var resumed = NewsletterStatusResponse.of(newsletter, List.of(done, unreadable, pending));
     assertThat(resumed.processingStage()).isEqualTo(ProcessingStage.OCR);
     assertThat(resumed.processedPages()).isEqualTo(1);
@@ -97,13 +97,20 @@ class NewsletterStatusResponseTest {
     Newsletter document = Newsletter.builder().fileKey("sample.jpg").language("VI").build();
     document.initPageInfo(NewsletterSourceType.IMAGE, 1);
     document.startProcessing();
-    document.changeProcessingStage(ProcessingStage.TRANSLATION);
+    document.changeProcessingStage(document.getProcessingRunId(), ProcessingStage.TRANSLATION);
     var translating = NewsletterStatusResponse.of(document);
-    document.changeProcessingStage(ProcessingStage.ANALYSIS);
+    document.changeProcessingStage(document.getProcessingRunId(), ProcessingStage.ANALYSIS);
     var analyzing = NewsletterStatusResponse.of(document);
     assertThat(analyzing.processingStage()).isEqualTo(ProcessingStage.ANALYSIS);
     assertThat(analyzing.progressPercent()).isLessThan(100);
     assertThat(analyzing.progressMessage()).isNotEqualTo(translating.progressMessage());
+    var previousRunId = document.getProcessingRunId();
+    document.fail("AI_SERVER", "timeout");
+    document.startProcessing();
+    document.changeProcessingStage(document.getProcessingRunId(), ProcessingStage.OCR);
+    document.changeProcessingStage(previousRunId, ProcessingStage.ANALYSIS);
+    assertThat(NewsletterStatusResponse.of(document).processingStage())
+        .isEqualTo(ProcessingStage.OCR);
     document.complete("ocr", "원문", "text", "제목", "요약");
     assertThat(NewsletterStatusResponse.of(document).progressPercent()).isEqualTo(100);
     assertThat(NewsletterStatusResponse.of(document).processingStage()).isNull();

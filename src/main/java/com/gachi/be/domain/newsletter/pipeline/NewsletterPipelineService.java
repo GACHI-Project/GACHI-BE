@@ -20,6 +20,7 @@ import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
@@ -93,7 +94,10 @@ public class NewsletterPipelineService {
       return;
     }
 
-    newsletterPipelineStatusService.markProcessing(newsletterId);
+    UUID runId = newsletterPipelineStatusService.markProcessing(newsletterId);
+    if (runId == null) {
+      return;
+    }
     log.debug("[Pipeline] PROCESSING 전환 완료. newsletterId={}", newsletterId);
 
     String failureStage = "PIPELINE_START";
@@ -118,7 +122,7 @@ public class NewsletterPipelineService {
               ? pages.isEmpty()
               : pages.stream().anyMatch(page -> page.getStatus().needsOcr());
       if (needsOcr) {
-        newsletterPipelineStatusService.markStage(newsletterId, ProcessingStage.OCR);
+        newsletterPipelineStatusService.markStage(newsletterId, runId, ProcessingStage.OCR);
       }
       // 1단계: 페이지 OCR
       if (sourceType == NewsletterSourceType.PDF) {
@@ -143,7 +147,8 @@ public class NewsletterPipelineService {
 
       // 2단계: 전체 원문 → 중복 검사 + 날짜 후보
       failureStage = "OCR_TEXT_PARSE";
-      newsletterPipelineStatusService.markStage(newsletterId, ProcessingStage.TEXT_PROCESSING);
+      newsletterPipelineStatusService.markStage(
+          newsletterId, runId, ProcessingStage.TEXT_PROCESSING);
       ocrText = joinPageTexts(pages, NewsletterPage::getOcrText);
       originalText = joinPageTexts(pages, NewsletterPage::getOriginalText);
       if (originalText == null) {
@@ -171,7 +176,7 @@ public class NewsletterPipelineService {
       failureStage = "PAPAGO_TRANSLATE";
       if (!KOREAN_LANGUAGE.equals(language)
           && pages.stream().anyMatch(page -> page.getStatus().needsTranslation())) {
-        newsletterPipelineStatusService.markStage(newsletterId, ProcessingStage.TRANSLATION);
+        newsletterPipelineStatusService.markStage(newsletterId, runId, ProcessingStage.TRANSLATION);
       }
       log.debug("[Pipeline][STEP6] 페이지별 Papago 번역 시작. language={}", language);
       for (NewsletterPage page : pages) {
@@ -193,7 +198,7 @@ public class NewsletterPipelineService {
 
       // 4단계: AI 분석 (모든 페이지가 정리된 뒤 1회)
       failureStage = "AI_SERVER";
-      newsletterPipelineStatusService.markStage(newsletterId, ProcessingStage.ANALYSIS);
+      newsletterPipelineStatusService.markStage(newsletterId, runId, ProcessingStage.ANALYSIS);
       log.debug("[Pipeline][STEP7] AI 서버 분석 시작.");
       // AI 원본 첨부 목록을 페이지 레코드 기준으로 만든다. (기존: OCR 루프에서 임시 PNG 키를 누적)
       //   newsletter.getLanguage() 대신 위에서 꺼낸 language 변수를 사용한다.
