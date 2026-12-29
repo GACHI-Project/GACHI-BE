@@ -25,11 +25,13 @@ import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 /** 가정통신문 파일 메타데이터와 AI 분석 결과를 함께 관리하는 엔티티입니다. */
 @Getter
+@DynamicUpdate
 @Entity
 @Table(name = "newsletter")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)

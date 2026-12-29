@@ -53,12 +53,19 @@ class NewsletterPipelineStatusServiceTest {
   @Test
   void markCompletedCreatesAnalysisNotificationInNewTransactionAfterCommit() {
     Newsletter newsletter = processingNewsletter(88L);
-    when(newsletterRepository.findById(88L)).thenReturn(Optional.of(newsletter));
+    when(newsletterRepository.findByIdForUpdate(88L)).thenReturn(Optional.of(newsletter));
     when(newsletterRepository.save(newsletter)).thenReturn(newsletter);
 
     assertThat(AopUtils.isAopProxy(newsletterPipelineStatusService)).isTrue();
     newsletterPipelineStatusService.markCompleted(
-        88L, "ocr text", "original text", null, "newsletter title", "summary");
+        88L,
+        newsletter.getProcessingRunId(),
+        "ocr text",
+        "original text",
+        null,
+        "newsletter title",
+        java.util.Map.of(),
+        "summary");
 
     assertThat(newsletter.getStatus()).isEqualTo(NewsletterStatus.COMPLETED);
 
@@ -78,7 +85,7 @@ class NewsletterPipelineStatusServiceTest {
   @Test
   void markCompletedKeepsCompletedStateWhenNotificationCreationFailsAfterCommit() {
     Newsletter newsletter = processingNewsletter(89L);
-    when(newsletterRepository.findById(89L)).thenReturn(Optional.of(newsletter));
+    when(newsletterRepository.findByIdForUpdate(89L)).thenReturn(Optional.of(newsletter));
     when(newsletterRepository.save(newsletter)).thenReturn(newsletter);
     doThrow(new IllegalStateException("push event failure"))
         .when(notificationService)
@@ -87,7 +94,14 @@ class NewsletterPipelineStatusServiceTest {
     assertThatCode(
             () ->
                 newsletterPipelineStatusService.markCompleted(
-                    89L, "ocr text", "original text", null, "newsletter title", "summary"))
+                    89L,
+                    newsletter.getProcessingRunId(),
+                    "ocr text",
+                    "original text",
+                    null,
+                    "newsletter title",
+                    java.util.Map.of(),
+                    "summary"))
         .doesNotThrowAnyException();
 
     assertThat(newsletter.getStatus()).isEqualTo(NewsletterStatus.COMPLETED);
@@ -100,13 +114,13 @@ class NewsletterPipelineStatusServiceTest {
   @Test
   void markFailedIfContentDuplicatedStoresHashAndStopsPipeline() {
     Newsletter newsletter = processingNewsletter(90L);
-    when(newsletterRepository.findById(90L)).thenReturn(Optional.of(newsletter));
+    when(newsletterRepository.findByIdForUpdate(90L)).thenReturn(Optional.of(newsletter));
     when(newsletterRepository.existsDuplicateContentHash(anyLong(), anyLong(), any(), any(), any()))
         .thenReturn(true);
 
     boolean duplicated =
-        newsletterPipelineStatusService.markFailedIfContentDuplicated(
-            90L, "ocr text", "original text", "content-hash");
+        newsletterPipelineStatusService.shouldStopAfterContentCheck(
+            90L, newsletter.getProcessingRunId(), "ocr text", "original text", "content-hash");
 
     assertThat(duplicated).isTrue();
     assertThat(newsletter.getContentHash()).isEqualTo("content-hash");
@@ -119,13 +133,13 @@ class NewsletterPipelineStatusServiceTest {
   @Test
   void markFailedIfContentDuplicatedOnlyStoresHashWhenUnique() {
     Newsletter newsletter = processingNewsletter(91L);
-    when(newsletterRepository.findById(91L)).thenReturn(Optional.of(newsletter));
+    when(newsletterRepository.findByIdForUpdate(91L)).thenReturn(Optional.of(newsletter));
     when(newsletterRepository.existsDuplicateContentHash(anyLong(), anyLong(), any(), any(), any()))
         .thenReturn(false);
 
     boolean duplicated =
-        newsletterPipelineStatusService.markFailedIfContentDuplicated(
-            91L, "ocr text", "original text", "content-hash");
+        newsletterPipelineStatusService.shouldStopAfterContentCheck(
+            91L, newsletter.getProcessingRunId(), "ocr text", "original text", "content-hash");
 
     assertThat(duplicated).isFalse();
     assertThat(newsletter.getContentHash()).isEqualTo("content-hash");
@@ -140,7 +154,7 @@ class NewsletterPipelineStatusServiceTest {
     Newsletter legacy = processingNewsletter(93L);
     legacy.complete(
         "ocr", "와글와글 베이커리 신청 안내\n제출 기한: 2026.06.20\n준비물: 앞치마", null, "와글와글 베이커리", "summary");
-    when(newsletterRepository.findById(92L)).thenReturn(Optional.of(newsletter));
+    when(newsletterRepository.findByIdForUpdate(92L)).thenReturn(Optional.of(newsletter));
     when(newsletterRepository.existsDuplicateContentHash(anyLong(), anyLong(), any(), any(), any()))
         .thenReturn(false);
     when(newsletterRepository.findLegacyContentHashCandidates(anyLong(), anyLong(), any(), any()))
@@ -152,12 +166,35 @@ class NewsletterPipelineStatusServiceTest {
             .orElseThrow();
 
     boolean duplicated =
-        newsletterPipelineStatusService.markFailedIfContentDuplicated(
-            92L, "ocr text", "original text", contentHash);
+        newsletterPipelineStatusService.shouldStopAfterContentCheck(
+            92L, newsletter.getProcessingRunId(), "ocr text", "original text", contentHash);
 
     assertThat(duplicated).isTrue();
     assertThat(newsletter.getStatus()).isEqualTo(NewsletterStatus.FAILED);
     assertThat(newsletter.getFailureStage()).isEqualTo("CONTENT_DUPLICATE");
+  }
+
+  @Test
+  void staleRunCannotChangeTheCurrentRunState() {
+    Newsletter newsletter = processingNewsletter(94L);
+    var staleRunId = newsletter.getProcessingRunId();
+    newsletter.startProcessing();
+    when(newsletterRepository.findByIdForUpdate(94L)).thenReturn(Optional.of(newsletter));
+
+    assertThat(
+            newsletterPipelineStatusService.markCompleted(
+                94L, staleRunId, "ocr", "original", null, "title", java.util.Map.of(), "summary"))
+        .isFalse();
+    newsletterPipelineStatusService.markFailedWithSnapshot(
+        94L, staleRunId, "ocr", "original", null, "OCR", "timeout");
+    assertThat(
+            newsletterPipelineStatusService.shouldStopAfterContentCheck(
+                94L, staleRunId, "ocr", "original", "stale-hash"))
+        .isTrue();
+
+    assertThat(newsletter.getStatus()).isEqualTo(NewsletterStatus.PROCESSING);
+    assertThat(newsletter.getContentHash()).isNull();
+    org.mockito.Mockito.verifyNoInteractions(notificationService);
   }
 
   private Newsletter processingNewsletter(Long id) {
@@ -169,6 +206,7 @@ class NewsletterPipelineStatusServiceTest {
             .status(NewsletterStatus.PROCESSING)
             .language("KO")
             .build();
+    newsletter.startProcessing();
     ReflectionTestUtils.setField(newsletter, "id", id);
     return newsletter;
   }

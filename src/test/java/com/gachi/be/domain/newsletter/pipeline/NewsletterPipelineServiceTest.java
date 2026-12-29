@@ -107,6 +107,7 @@ class NewsletterPipelineServiceTest {
     verify(newsletterPipelineStatusService)
         .markPaused(
             eq(NEWSLETTER_ID),
+            eq(RUN_ID),
             eq(1),
             eq(NewsletterPausedStage.OCR),
             eq(NewsletterPausedReason.OCR_FAILED),
@@ -131,6 +132,7 @@ class NewsletterPipelineServiceTest {
     verify(newsletterPipelineStatusService)
         .markPaused(
             eq(NEWSLETTER_ID),
+            eq(RUN_ID),
             eq(1),
             eq(NewsletterPausedStage.OCR),
             eq(NewsletterPausedReason.UNREADABLE),
@@ -160,6 +162,7 @@ class NewsletterPipelineServiceTest {
     verify(newsletterPipelineStatusService)
         .markPaused(
             eq(NEWSLETTER_ID),
+            eq(RUN_ID),
             eq(1),
             eq(NewsletterPausedStage.TRANSLATION),
             eq(NewsletterPausedReason.TRANSLATION_FAILED),
@@ -202,9 +205,16 @@ class NewsletterPipelineServiceTest {
         .analyze(eq(NEWSLETTER_ID), eq("가정통신문"), isNull(), eq("KO"), anyList());
     verify(newsletterPipelineStatusService)
         .markCompleted(
-            eq(NEWSLETTER_ID), eq("가정통신문"), eq("가정통신문"), isNull(), eq("제목"), any(), eq("요약"));
+            eq(NEWSLETTER_ID),
+            eq(RUN_ID),
+            eq("가정통신문"),
+            eq("가정통신문"),
+            isNull(),
+            eq("제목"),
+            any(),
+            eq("요약"));
     verify(newsletterPipelineStatusService, never())
-        .markPaused(anyLong(), anyInt(), any(), any(), any(), any(), any());
+        .markPaused(anyLong(), eq(RUN_ID), anyInt(), any(), any(), any(), any(), any());
   }
 
   private static final UUID RUN_ID = UUID.randomUUID();
@@ -272,13 +282,14 @@ class NewsletterPipelineServiceTest {
     when(clovaOcrClient.callOcrPages(anyString(), anyString()))
         .thenReturn(List.of(new OcrPageResult(0, false, List.of())));
     when(newsletterPipelineStatusService.markPaused(
-            anyLong(), anyInt(), any(), any(), any(), any(), any()))
+            anyLong(), eq(RUN_ID), anyInt(), any(), any(), any(), any(), any()))
         .thenReturn(false);
 
     pipelineService.runPipeline(NEWSLETTER_ID);
 
     verify(newsletterPipelineStatusService, never())
-        .markFailedWithSnapshot(anyLong(), any(), any(), any(), anyString(), anyString());
+        .markFailedWithSnapshot(
+            anyLong(), eq(RUN_ID), any(), any(), any(), anyString(), anyString());
     assertThat(page.getPageNo()).isEqualTo(1);
   }
 }

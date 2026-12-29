@@ -137,7 +137,7 @@ public class NewsletterPipelineService {
             continue;
           }
           failureStage = "IMAGE_PAGE_OCR";
-          if (!runImagePageOcr(newsletterId, page, pages.size())) {
+          if (!runImagePageOcr(newsletterId, runId, page, pages.size())) {
             return; // PAUSED 전환됨. 사용자가 이어서 진행/건너뛰기를 누르면 이 페이지부터 다시 시작한다.
           }
         }
@@ -154,7 +154,13 @@ public class NewsletterPipelineService {
       if (originalText == null) {
         log.warn("[Pipeline] 모든 페이지에서 글자를 인식하지 못했습니다. newsletterId={}", newsletterId);
         newsletterPipelineStatusService.markFailedWithSnapshot(
-            newsletterId, null, null, null, "NO_RECOGNIZED_PAGE", "모든 페이지에서 글자를 인식하지 못했습니다.");
+            newsletterId,
+            runId,
+            null,
+            null,
+            null,
+            "NO_RECOGNIZED_PAGE",
+            "모든 페이지에서 글자를 인식하지 못했습니다.");
         return;
       }
       log.debug("[Pipeline][STEP4] 전체 원문 생성 완료. length={}chars", originalText.length());
@@ -163,9 +169,9 @@ public class NewsletterPipelineService {
       // 정제는 페이지 OCR 단계에서 끝나므로 중복 검사/날짜 후보 추출만 표시
       log.debug("[Pipeline][STEP5] 중복 검사 및 날짜 후보 추출 시작.");
       String contentHash = newsletterContentHasher.hash(originalText).orElse(null);
-      if (newsletterPipelineStatusService.markFailedIfContentDuplicated(
-          newsletterId, ocrText, originalText, contentHash)) {
-        log.info("[Pipeline] 본문 중복 가정통신문으로 분석을 중단합니다. newsletterId={}", newsletterId);
+      if (newsletterPipelineStatusService.shouldStopAfterContentCheck(
+          newsletterId, runId, ocrText, originalText, contentHash)) {
+        log.info("[Pipeline] 본문 중복 또는 실행 변경으로 분석을 중단합니다. newsletterId={}", newsletterId);
         return;
       }
       newsletterDateCandidateService.extractAndReplace(newsletterId, originalText);
@@ -183,7 +189,7 @@ public class NewsletterPipelineService {
         if (!page.getStatus().needsTranslation()) {
           continue;
         }
-        if (!translatePage(newsletterId, page, language, ocrText, originalText)) {
+        if (!translatePage(newsletterId, runId, page, language, ocrText, originalText)) {
           return; // PAUSED 전환됨
         }
       }
@@ -217,19 +223,28 @@ public class NewsletterPipelineService {
             e.getMessage(),
             e);
         newsletterPipelineStatusService.markFailedWithSnapshot(
-            newsletterId, ocrText, originalText, translatedText, failureStage, failureReason(e));
+            newsletterId,
+            runId,
+            ocrText,
+            originalText,
+            translatedText,
+            failureStage,
+            failureReason(e));
         return;
       }
       log.debug("[Pipeline][STEP7] AI 서버 분석 완료. title={}", aiResult.title());
 
-      newsletterPipelineStatusService.markCompleted(
+      if (!newsletterPipelineStatusService.markCompleted(
           newsletterId,
+          runId,
           ocrText,
           originalText,
           translatedText,
           aiResult.title(),
           aiResult.titleI18n(),
-          aiResult.summary());
+          aiResult.summary())) {
+        return;
+      }
 
       // STEP8: 문화 맥락 안내(FAQ) 선정.
       // markCompleted 이후에 실행하며, 실패하더라도 파이프라인 전체를 실패로 만들지 않는다.
@@ -257,7 +272,13 @@ public class NewsletterPipelineService {
           e.getMessage(),
           e);
       newsletterPipelineStatusService.markFailedWithSnapshot(
-          newsletterId, ocrText, originalText, translatedText, failureStage, failureReason(e));
+          newsletterId,
+          runId,
+          ocrText,
+          originalText,
+          translatedText,
+          failureStage,
+          failureReason(e));
     }
   }
 
@@ -289,8 +310,8 @@ public class NewsletterPipelineService {
    *
    * @return 성공하면 true. 실패해서 문서를 PAUSED로 멈췄으면 false
    */
-  private boolean runImagePageOcr(Long newsletterId, NewsletterPage page, int totalPages)
-      throws IOException {
+  private boolean runImagePageOcr(
+      Long newsletterId, UUID runId, NewsletterPage page, int totalPages) throws IOException {
     int pageNo = page.getPageNo();
     NewsletterPage current = page;
 
@@ -332,7 +353,12 @@ public class NewsletterPipelineService {
           pageNo,
           e.getMessage());
       newsletterPageService.markOcrFailed(page.getId());
-      pause(newsletterId, pageNo, NewsletterPausedStage.OCR, NewsletterPausedReason.OCR_FAILED);
+      pause(
+          newsletterId,
+          runId,
+          pageNo,
+          NewsletterPausedStage.OCR,
+          NewsletterPausedReason.OCR_FAILED);
       return false;
     }
 
@@ -343,7 +369,12 @@ public class NewsletterPipelineService {
       log.warn(
           "[Pipeline][STEP3] 글자를 인식하지 못해 멈춥니다. newsletterId={}, page={}", newsletterId, pageNo);
       newsletterPageService.markUnreadable(page.getId());
-      pause(newsletterId, pageNo, NewsletterPausedStage.OCR, NewsletterPausedReason.UNREADABLE);
+      pause(
+          newsletterId,
+          runId,
+          pageNo,
+          NewsletterPausedStage.OCR,
+          NewsletterPausedReason.UNREADABLE);
       return false;
     }
 
@@ -367,6 +398,7 @@ public class NewsletterPipelineService {
    */
   private boolean translatePage(
       Long newsletterId,
+      UUID runId,
       NewsletterPage page,
       String language,
       String documentOcrText,
@@ -409,6 +441,7 @@ public class NewsletterPipelineService {
       // 번역 단계에서 멈추면 원문은 이미 있으므로, 24시간 후 FAILED가 되어도 원문을 볼 수 있게 스냅샷을 함께 저장한다.
       pause(
           newsletterId,
+          runId,
           page.getPageNo(),
           NewsletterPausedStage.TRANSLATION,
           NewsletterPausedReason.TRANSLATION_FAILED,
@@ -490,12 +523,17 @@ public class NewsletterPipelineService {
   }
 
   private void pause(
-      Long newsletterId, int pageNo, NewsletterPausedStage stage, NewsletterPausedReason reason) {
-    pause(newsletterId, pageNo, stage, reason, null, null);
+      Long newsletterId,
+      UUID runId,
+      int pageNo,
+      NewsletterPausedStage stage,
+      NewsletterPausedReason reason) {
+    pause(newsletterId, runId, pageNo, stage, reason, null, null);
   }
 
   private void pause(
       Long newsletterId,
+      UUID runId,
       int pageNo,
       NewsletterPausedStage stage,
       NewsletterPausedReason reason,
@@ -503,7 +541,14 @@ public class NewsletterPipelineService {
       String originalText) {
     boolean paused =
         newsletterPipelineStatusService.markPaused(
-            newsletterId, pageNo, stage, reason, OffsetDateTime.now(clock), ocrText, originalText);
+            newsletterId,
+            runId,
+            pageNo,
+            stage,
+            reason,
+            OffsetDateTime.now(clock),
+            ocrText,
+            originalText);
     log.info(
         "[Pipeline] 파이프라인 멈춤. newsletterId={}, page={}, stage={}, reason={}, paused={}",
         newsletterId,
