@@ -114,7 +114,8 @@ class NewsletterPipelineServiceTest {
             any(),
             isNull(),
             isNull());
-    verify(newsletterAiAnalyzer, never()).analyze(anyLong(), any(), any(), any(), anyList());
+    verify(newsletterAiAnalyzer, never())
+        .analyze(anyLong(), eq(RUN_ID), any(), any(), any(), anyList());
   }
 
   @Test
@@ -158,7 +159,7 @@ class NewsletterPipelineServiceTest {
         .markStage(NEWSLETTER_ID, RUN_ID, ProcessingStage.OCR);
     verify(newsletterPipelineStatusService)
         .markStage(NEWSLETTER_ID, RUN_ID, ProcessingStage.TRANSLATION);
-    verify(newsletterPageService).markTranslationFailed(PAGE_ID);
+    verify(newsletterPageService).markTranslationFailed(NEWSLETTER_ID, RUN_ID, PAGE_ID);
     verify(newsletterPipelineStatusService)
         .markPaused(
             eq(NEWSLETTER_ID),
@@ -169,7 +170,8 @@ class NewsletterPipelineServiceTest {
             any(),
             eq("가정통신문 원문"),
             eq("가정통신문 원문"));
-    verify(newsletterAiAnalyzer, never()).analyze(anyLong(), any(), any(), any(), anyList());
+    verify(newsletterAiAnalyzer, never())
+        .analyze(anyLong(), eq(RUN_ID), any(), any(), any(), anyList());
   }
 
   @Test
@@ -188,7 +190,10 @@ class NewsletterPipelineServiceTest {
         .thenReturn(List.of(success));
     when(clovaOcrClient.callOcrPages(anyString(), anyString()))
         .thenReturn(List.of(new OcrPageResult(0, true, List.of(field("가정통신문")))));
-    when(newsletterAiAnalyzer.analyze(anyLong(), anyString(), any(), anyString(), anyList()))
+    when(newsletterPageService.completeTranslation(NEWSLETTER_ID, RUN_ID, PAGE_ID, null, null))
+        .thenReturn(true);
+    when(newsletterAiAnalyzer.analyze(
+            anyLong(), eq(RUN_ID), anyString(), any(), anyString(), anyList()))
         .thenReturn(new AiAnalysisResult("제목", Map.of(), "요약"));
 
     pipelineService.runPipeline(NEWSLETTER_ID);
@@ -199,10 +204,10 @@ class NewsletterPipelineServiceTest {
         .markStage(NEWSLETTER_ID, RUN_ID, ProcessingStage.TRANSLATION);
     verify(newsletterPipelineStatusService)
         .markStage(NEWSLETTER_ID, RUN_ID, ProcessingStage.ANALYSIS);
-    verify(newsletterPageService).completeTranslation(PAGE_ID, null, null);
+    verify(newsletterPageService).completeTranslation(NEWSLETTER_ID, RUN_ID, PAGE_ID, null, null);
     verify(papagoTranslateClient, never()).translate(anyString(), anyString());
     verify(newsletterAiAnalyzer, times(1))
-        .analyze(eq(NEWSLETTER_ID), eq("가정통신문"), isNull(), eq("KO"), anyList());
+        .analyze(eq(NEWSLETTER_ID), eq(RUN_ID), eq("가정통신문"), isNull(), eq("KO"), anyList());
     verify(newsletterPipelineStatusService)
         .markCompleted(
             eq(NEWSLETTER_ID),

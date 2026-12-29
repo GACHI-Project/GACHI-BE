@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -34,6 +35,7 @@ public class NewsletterAiAnalyzer {
   private static final int SUMMARY_MAX_LENGTH = 300;
   private static final int CHECKLIST_TEXT_MAX_LENGTH = 500;
 
+  private final NewsletterPipelineStatusService statusService;
   private final AiNewsletterClient aiNewsletterClient;
   private final ChecklistRepository checklistRepository;
   private final CalendarPreviewRedisService calendarPreviewRedisService;
@@ -43,6 +45,7 @@ public class NewsletterAiAnalyzer {
 
   public AiAnalysisResult analyze(
       Long newsletterId,
+      UUID runId,
       String originalText,
       String translatedText,
       String language,
@@ -65,17 +68,31 @@ public class NewsletterAiAnalyzer {
     Map<String, String> displayTexts =
         translateAndRefineDisplayTexts(originalText, language, analysisResponse, items);
 
-    List<SavedExtractedItem> savedItems =
-        saveExtractedItems(newsletterId, newsletter.getUserId(), items, displayTexts, language);
-    try {
-      saveCalendarPreview(newsletterId, savedItems, displayTexts, newsletter.getDateCandidates());
-    } catch (RuntimeException e) {
-      log.warn(
-          "[AiAnalyzer] 캘린더 preview 저장 실패. 분석 결과 저장은 계속 진행합니다. newsletterId={}", newsletterId, e);
-    }
+    if (!statusService.saveForCurrentRun(
+        newsletterId,
+        runId,
+        () -> {
+          List<SavedExtractedItem> savedItems =
+              saveExtractedItems(
+                  newsletterId, newsletter.getUserId(), items, displayTexts, language);
+          try {
+            saveCalendarPreview(
+                newsletterId, savedItems, displayTexts, newsletter.getDateCandidates());
+          } catch (RuntimeException e) {
+            log.warn(
+                "[AiAnalyzer] 캘린더 preview 저장 실패. 분석 결과 저장은 계속 진행합니다. newsletterId={}",
+                newsletterId,
+                e);
+          }
 
-    saveConversationTopics(
-        newsletterId, newsletter.getUserId(), analysisResponse.conversationTopics(), displayTexts);
+          saveConversationTopics(
+              newsletterId,
+              newsletter.getUserId(),
+              analysisResponse.conversationTopics(),
+              displayTexts);
+        })) {
+      return null;
+    }
     String finalTitle = displayTexts.getOrDefault(FIELD_ID_TITLE, analysisResponse.title());
     String finalSummary = displayTexts.getOrDefault(FIELD_ID_SUMMARY, analysisResponse.summary());
     String rawTitle = normalizeTitle(finalTitle, originalText);

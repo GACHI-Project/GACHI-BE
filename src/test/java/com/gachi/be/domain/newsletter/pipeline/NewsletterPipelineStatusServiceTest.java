@@ -180,6 +180,10 @@ class NewsletterPipelineStatusServiceTest {
     var staleRunId = newsletter.getProcessingRunId();
     newsletter.startProcessing();
     when(newsletterRepository.findByIdForUpdate(94L)).thenReturn(Optional.of(newsletter));
+    Runnable saveDerivedData = mock(Runnable.class);
+    assertThat(newsletterPipelineStatusService.saveForCurrentRun(94L, staleRunId, saveDerivedData))
+        .isFalse();
+    verify(saveDerivedData, org.mockito.Mockito.never()).run();
 
     assertThat(
             newsletterPipelineStatusService.markCompleted(

@@ -183,7 +183,18 @@ public class NewsletterPipelineStatusService {
         .orElse(false);
   }
 
-  private Optional<Newsletter> findCurrentRunForUpdate(Long newsletterId, UUID runId) {
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  public boolean saveForCurrentRun(Long newsletterId, UUID runId, Runnable save) {
+    return findCurrentRunForUpdate(newsletterId, runId)
+        .map(
+            newsletter -> {
+              save.run();
+              return true;
+            })
+        .orElse(false);
+  }
+
+  Optional<Newsletter> findCurrentRunForUpdate(Long newsletterId, UUID runId) {
     return newsletterRepository
         .findByIdForUpdate(newsletterId)
         .filter(newsletter -> newsletter.getStatus() == NewsletterStatus.PROCESSING)

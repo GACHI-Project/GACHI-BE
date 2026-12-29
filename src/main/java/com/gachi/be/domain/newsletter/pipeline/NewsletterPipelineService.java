@@ -213,7 +213,7 @@ public class NewsletterPipelineService {
       try {
         aiResult =
             newsletterAiAnalyzer.analyze(
-                newsletterId, originalText, translatedText, language, aiDocuments);
+                newsletterId, runId, originalText, translatedText, language, aiDocuments);
       } catch (ExternalApiException e) {
         log.error(
             "[Pipeline][STEP7] AI 서버 분석 실패. newsletterId={}, stage={}, exceptionType={}, error={}",
@@ -230,6 +230,9 @@ public class NewsletterPipelineService {
             translatedText,
             failureStage,
             failureReason(e));
+        return;
+      }
+      if (aiResult == null) {
         return;
       }
       log.debug("[Pipeline][STEP7] AI 서버 분석 완료. title={}", aiResult.title());
@@ -404,8 +407,8 @@ public class NewsletterPipelineService {
       String documentOcrText,
       String documentOriginalText) {
     if (KOREAN_LANGUAGE.equals(language)) {
-      newsletterPageService.completeTranslation(page.getId(), null, null);
-      return true;
+      return newsletterPageService.completeTranslation(
+          newsletterId, runId, page.getId(), null, null);
     }
 
     try {
@@ -420,24 +423,27 @@ public class NewsletterPipelineService {
         for (int i = 0; i < blocks.size(); i++) {
           translated.add(blocks.get(i).withTranslatedText(translatedBlocks.get(i)));
         }
-        newsletterPageService.completeTranslation(
-            page.getId(), String.join(PAGE_SEPARATOR, translatedBlocks), translated);
+        return newsletterPageService.completeTranslation(
+            newsletterId,
+            runId,
+            page.getId(),
+            String.join(PAGE_SEPARATOR, translatedBlocks),
+            translated);
       } else {
         // PDF: 페이지 원문 번역
         String translatedText =
             callWithAutoRetry(
                 "페이지 번역", () -> papagoTranslateClient.translate(page.getOriginalText(), language));
-        newsletterPageService.completeTranslation(page.getId(), translatedText, null);
+        return newsletterPageService.completeTranslation(
+            newsletterId, runId, page.getId(), translatedText, null);
       }
-      log.debug("[Pipeline][STEP6] 페이지 번역 완료. page={}", page.getPageNo());
-      return true;
     } catch (ExternalApiException e) {
       log.warn(
           "[Pipeline][STEP6] 번역 실패로 멈춥니다. newsletterId={}, page={}, error={}",
           newsletterId,
           page.getPageNo(),
           e.getMessage());
-      newsletterPageService.markTranslationFailed(page.getId());
+      newsletterPageService.markTranslationFailed(newsletterId, runId, page.getId());
       // 번역 단계에서 멈추면 원문은 이미 있으므로, 24시간 후 FAILED가 되어도 원문을 볼 수 있게 스냅샷을 함께 저장한다.
       pause(
           newsletterId,
