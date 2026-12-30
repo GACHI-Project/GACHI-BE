@@ -129,7 +129,7 @@ public class NewsletterPipelineService {
         if (pages.isEmpty()) {
           // PDF는 OCR을 아직 안 했을 때만 호출한다. (이어서 진행/다시 분석 시에는 저장된 페이지 OCR 결과 재사용)
           failureStage = "CLOVA_OCR";
-          pages = runPdfOcr(newsletterId, newsletter.resolveFileKeys().get(0));
+          pages = runPdfOcr(newsletterId, runId, newsletter.resolveFileKeys().get(0));
         }
       } else {
         for (NewsletterPage page : pages) {
@@ -292,7 +292,7 @@ public class NewsletterPipelineService {
    * <p>클로바 호출 자체가 (자동 재시도 후에도) 실패하면 예외를 그대로 던져 문서를 FAILED로 만든다. PDF는 페이지 하나만 다시 OCR할 수 없어서
    * 멈춤(PAUSED) 대신 기존 '다시 분석' 흐름을 쓰기로 했다.
    */
-  private List<NewsletterPage> runPdfOcr(Long newsletterId, String pdfFileKey) {
+  private List<NewsletterPage> runPdfOcr(Long newsletterId, UUID runId, String pdfFileKey) {
     log.debug("[Pipeline][STEP3] PDF Clova OCR 호출 시작. fileKey={}", pdfFileKey);
     List<OcrPageResult> results =
         callWithAutoRetry(
@@ -305,7 +305,7 @@ public class NewsletterPipelineService {
       pageTexts.add(new PageOcrText(result.pageIndex() + 1, pageOcrText, pageOriginalText));
     }
     log.debug("[Pipeline][STEP3] PDF OCR 완료. totalPages={}", pageTexts.size());
-    return newsletterPageService.createPdfPages(newsletterId, pdfFileKey, pageTexts);
+    return newsletterPageService.createPdfPages(newsletterId, runId, pdfFileKey, pageTexts);
   }
 
   /**
@@ -355,7 +355,7 @@ public class NewsletterPipelineService {
           newsletterId,
           pageNo,
           e.getMessage());
-      newsletterPageService.markOcrFailed(page.getId());
+      newsletterPageService.markOcrFailed(newsletterId, runId, page.getId());
       pause(
           newsletterId,
           runId,
@@ -371,7 +371,7 @@ public class NewsletterPipelineService {
     if (pageOriginalText.isBlank()) {
       log.warn(
           "[Pipeline][STEP3] 글자를 인식하지 못해 멈춥니다. newsletterId={}, page={}", newsletterId, pageNo);
-      newsletterPageService.markUnreadable(page.getId());
+      newsletterPageService.markUnreadable(newsletterId, runId, page.getId());
       pause(
           newsletterId,
           runId,
@@ -384,7 +384,10 @@ public class NewsletterPipelineService {
     // 오버레이 블록: 좌표 기준 이미지 = OCR에 사용한 이미지(display) → 0~1 비율로 저장
     List<NewsletterPageBlock> blocks =
         buildBlocks(result, current.getImageWidth(), current.getImageHeight());
-    newsletterPageService.completeOcr(page.getId(), pageOcrText, pageOriginalText, blocks);
+    if (!newsletterPageService.completeOcr(
+        newsletterId, runId, page.getId(), pageOcrText, pageOriginalText, blocks)) {
+      return false;
+    }
     log.debug(
         "[Pipeline][STEP3] OCR 완료. page={}/{}, length={}chars, blocks={}",
         pageNo,

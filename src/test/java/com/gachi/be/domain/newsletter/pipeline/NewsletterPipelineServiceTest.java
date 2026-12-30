@@ -103,7 +103,7 @@ class NewsletterPipelineServiceTest {
 
     // 최초 1회 + 자동 재시도 1회
     verify(clovaOcrClient, times(2)).callOcrPages("bucket", "newsletters/page1.jpg");
-    verify(newsletterPageService).markOcrFailed(PAGE_ID);
+    verify(newsletterPageService).markOcrFailed(NEWSLETTER_ID, RUN_ID, PAGE_ID);
     verify(newsletterPipelineStatusService)
         .markPaused(
             eq(NEWSLETTER_ID),
@@ -129,7 +129,7 @@ class NewsletterPipelineServiceTest {
     pipelineService.runPipeline(NEWSLETTER_ID);
 
     verify(clovaOcrClient, times(1)).callOcrPages(anyString(), anyString());
-    verify(newsletterPageService).markUnreadable(PAGE_ID);
+    verify(newsletterPageService).markUnreadable(NEWSLETTER_ID, RUN_ID, PAGE_ID);
     verify(newsletterPipelineStatusService)
         .markPaused(
             eq(NEWSLETTER_ID),
@@ -190,6 +190,9 @@ class NewsletterPipelineServiceTest {
         .thenReturn(List.of(success));
     when(clovaOcrClient.callOcrPages(anyString(), anyString()))
         .thenReturn(List.of(new OcrPageResult(0, true, List.of(field("가정통신문")))));
+    when(newsletterPageService.completeOcr(
+            eq(NEWSLETTER_ID), eq(RUN_ID), eq(PAGE_ID), anyString(), anyString(), anyList()))
+        .thenReturn(true);
     when(newsletterPageService.completeTranslation(NEWSLETTER_ID, RUN_ID, PAGE_ID, null, null))
         .thenReturn(true);
     when(newsletterAiAnalyzer.analyze(
@@ -198,7 +201,9 @@ class NewsletterPipelineServiceTest {
 
     pipelineService.runPipeline(NEWSLETTER_ID);
 
-    verify(newsletterPageService).completeOcr(eq(PAGE_ID), eq("가정통신문"), eq("가정통신문"), anyList());
+    verify(newsletterPageService)
+        .completeOcr(
+            eq(NEWSLETTER_ID), eq(RUN_ID), eq(PAGE_ID), eq("가정통신문"), eq("가정통신문"), anyList());
     verify(newsletterPipelineStatusService).markStage(NEWSLETTER_ID, RUN_ID, ProcessingStage.OCR);
     verify(newsletterPipelineStatusService, never())
         .markStage(NEWSLETTER_ID, RUN_ID, ProcessingStage.TRANSLATION);

@@ -68,23 +68,14 @@ public class NewsletterAiAnalyzer {
     Map<String, String> displayTexts =
         translateAndRefineDisplayTexts(originalText, language, analysisResponse, items);
 
+    List<SavedExtractedItem> savedItems = new ArrayList<>();
     if (!statusService.saveForCurrentRun(
         newsletterId,
         runId,
         () -> {
-          List<SavedExtractedItem> savedItems =
+          savedItems.addAll(
               saveExtractedItems(
-                  newsletterId, newsletter.getUserId(), items, displayTexts, language);
-          try {
-            saveCalendarPreview(
-                newsletterId, savedItems, displayTexts, newsletter.getDateCandidates());
-          } catch (RuntimeException e) {
-            log.warn(
-                "[AiAnalyzer] 캘린더 preview 저장 실패. 분석 결과 저장은 계속 진행합니다. newsletterId={}",
-                newsletterId,
-                e);
-          }
-
+                  newsletterId, newsletter.getUserId(), items, displayTexts, language));
           saveConversationTopics(
               newsletterId,
               newsletter.getUserId(),
@@ -92,6 +83,21 @@ public class NewsletterAiAnalyzer {
               displayTexts);
         })) {
       return null;
+    }
+
+    // DB 커밋 이후에 다시 실행 소유권을 확인하고 Redis에 게시한다.
+    try {
+      if (!statusService.saveForCurrentRun(
+          newsletterId,
+          runId,
+          () ->
+              saveCalendarPreview(
+                  newsletterId, savedItems, displayTexts, newsletter.getDateCandidates()))) {
+        return null;
+      }
+    } catch (RuntimeException e) {
+      log.warn(
+          "[AiAnalyzer] 캘린더 preview 저장 실패. 분석 결과 저장은 계속 진행합니다. newsletterId={}", newsletterId, e);
     }
     String finalTitle = displayTexts.getOrDefault(FIELD_ID_TITLE, analysisResponse.title());
     String finalSummary = displayTexts.getOrDefault(FIELD_ID_SUMMARY, analysisResponse.summary());

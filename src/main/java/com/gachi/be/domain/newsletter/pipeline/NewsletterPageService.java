@@ -87,8 +87,11 @@ public class NewsletterPageService {
    */
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public List<NewsletterPage> createPdfPages(
-      Long newsletterId, String pdfFileKey, List<PageOcrText> pageTexts) {
-    Newsletter newsletter = findNewsletter(newsletterId);
+      Long newsletterId, UUID runId, String pdfFileKey, List<PageOcrText> pageTexts) {
+    Newsletter newsletter = statusService.findCurrentRunForUpdate(newsletterId, runId).orElse(null);
+    if (newsletter == null) {
+      return List.of();
+    }
 
     List<NewsletterPage> pages = new ArrayList<>();
     for (PageOcrText pageText : pageTexts) {
@@ -131,9 +134,18 @@ public class NewsletterPageService {
 
   /** 페이지 OCR 성공 결과를 저장한다. */
   @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public NewsletterPage completeOcr(
-      Long pageId, String ocrText, String originalText, List<NewsletterPageBlock> blocks) {
-    return update(pageId, page -> page.completeOcr(ocrText, originalText, blocks));
+  public boolean completeOcr(
+      Long newsletterId,
+      UUID runId,
+      Long pageId,
+      String ocrText,
+      String originalText,
+      List<NewsletterPageBlock> blocks) {
+    if (statusService.findCurrentRunForUpdate(newsletterId, runId).isEmpty()) {
+      return false;
+    }
+    update(pageId, page -> page.completeOcr(ocrText, originalText, blocks));
+    return true;
   }
 
   /** 페이지 번역 결과를 저장한다. 한국어 사용자는 translatedText/blocks 모두 null로 들어와 번역 없이 완료된다. */
@@ -152,13 +164,17 @@ public class NewsletterPageService {
   }
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public NewsletterPage markOcrFailed(Long pageId) {
-    return update(pageId, NewsletterPage::markOcrFailed);
+  public void markOcrFailed(Long newsletterId, UUID runId, Long pageId) {
+    if (statusService.findCurrentRunForUpdate(newsletterId, runId).isPresent()) {
+      update(pageId, NewsletterPage::markOcrFailed);
+    }
   }
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public NewsletterPage markUnreadable(Long pageId) {
-    return update(pageId, NewsletterPage::markUnreadable);
+  public void markUnreadable(Long newsletterId, UUID runId, Long pageId) {
+    if (statusService.findCurrentRunForUpdate(newsletterId, runId).isPresent()) {
+      update(pageId, NewsletterPage::markUnreadable);
+    }
   }
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
