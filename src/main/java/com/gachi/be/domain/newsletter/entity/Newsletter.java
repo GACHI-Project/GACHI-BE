@@ -4,6 +4,7 @@ import com.gachi.be.domain.newsletter.entity.enums.NewsletterPausedReason;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterPausedStage;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterSourceType;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterStatus;
+import com.gachi.be.domain.newsletter.entity.enums.ProcessingStage;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -19,15 +20,18 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 /** 가정통신문 파일 메타데이터와 AI 분석 결과를 함께 관리하는 엔티티입니다. */
 @Getter
+@DynamicUpdate
 @Entity
 @Table(name = "newsletter")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -69,6 +73,19 @@ public class Newsletter {
   @Enumerated(EnumType.STRING)
   @Column(nullable = false, length = 20)
   private NewsletterStatus status;
+
+  @Enumerated(EnumType.STRING)
+  @Column(name = "processing_stage", length = 32)
+  private ProcessingStage processingStage;
+
+  @Column(name = "processing_run_id")
+  private UUID processingRunId;
+
+  public void changeProcessingStage(UUID runId, ProcessingStage stage) {
+    if (status == NewsletterStatus.PROCESSING && runId != null && runId.equals(processingRunId)) {
+      this.processingStage = stage;
+    }
+  }
 
   @Column(name = "is_saved", nullable = false)
   private boolean saved = true;
@@ -241,6 +258,8 @@ public class Newsletter {
   /** AI 분석 시작 시 PROCESSING 상태로 전환합니다. */
   public void startProcessing() {
     this.status = NewsletterStatus.PROCESSING;
+    this.processingStage = ProcessingStage.PREPARING;
+    this.processingRunId = UUID.randomUUID();
     this.failureStage = null;
     this.failureReason = null;
     clearPause();

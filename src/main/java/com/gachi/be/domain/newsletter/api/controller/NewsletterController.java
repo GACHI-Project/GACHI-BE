@@ -88,7 +88,19 @@ public class NewsletterController {
       status가 PAUSED이면 특정 페이지에서 멈춘 상태입니다. 폴링을 멈추고
       retryable=true면 [다시 시도](POST /{newsletterId}/resume),
       skippable=true면 [건너뛰기](POST /{newsletterId}/pages/{pausedPageNo}/skip) 버튼을 보여주세요.
-      totalPages/processedPages로 "n / 전체 페이지" 진행 표시를 할 수 있습니다.
+      PROCESSING에서 processingStage와 progressMessage로 현재 작업을 표시하세요.
+      progressPercent는 단계 시작 기준값이며 실제 소요 시간 비율이 아닙니다.
+      PREPARING 0, OCR 10, TEXT_PROCESSING 40, TRANSLATION 50, ANALYSIS 70입니다.
+      한국어 문서는 번역을 생략하며 재시도 시 필요한 단계부터 다시 처리합니다.
+      단계 내 진척을 알 수 없으면 숫자 대신 단계 안내를 표시하세요.
+      processedPages는 처리가 끝났거나 건너뛴 페이지 수입니다. 페이지 정보가 없으면 생략됩니다.
+      PENDING과 FAILED는 0, PAUSED는 처리한 페이지 비율(최대 99), COMPLETED만 100입니다.
+
+      번역 중 result 예시 (일부 필드)
+      `{"status":"PROCESSING","processingStage":"TRANSLATION","progressMessage":"문서를 번역하고 있어요","progressPercent":50,"processedPages":1,"totalPages":2}`
+
+      전체 페이지 처리 후 result 예시 (일부 필드)
+      `{"status":"PROCESSING","processingStage":"ANALYSIS","progressMessage":"문서 내용을 분석하고 있어요","progressPercent":70,"processedPages":2,"totalPages":2}`
       """)
   @GetMapping("/{newsletterId}/status")
   public ApiResponse<NewsletterStatusResponse> getStatus(

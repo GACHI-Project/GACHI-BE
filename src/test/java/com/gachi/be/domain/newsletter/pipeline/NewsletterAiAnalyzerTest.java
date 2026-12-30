@@ -30,6 +30,7 @@ import com.gachi.be.domain.newsletter.repository.NewsletterRepository;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -42,6 +43,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 @ExtendWith(MockitoExtension.class)
 class NewsletterAiAnalyzerTest {
 
+  private static final UUID RUN_ID = UUID.randomUUID();
+
+  @Mock private NewsletterPipelineStatusService statusService;
   @Mock private AiNewsletterClient aiNewsletterClient;
   @Mock private ChecklistRepository checklistRepository;
   @Mock private CalendarPreviewRedisService calendarPreviewRedisService;
@@ -58,6 +62,16 @@ class NewsletterAiAnalyzerTest {
       conversationTopicsCaptor;
 
   @InjectMocks private NewsletterAiAnalyzer newsletterAiAnalyzer;
+
+  @org.junit.jupiter.api.BeforeEach
+  void allowCurrentRunToSave() {
+    when(statusService.saveForCurrentRun(any(), eq(RUN_ID), any()))
+        .thenAnswer(
+            invocation -> {
+              invocation.getArgument(2, Runnable.class).run();
+              return true;
+            });
+  }
 
   @Test
   void analyzeUsesAiTitleSummaryAndSavesItems() {
@@ -104,7 +118,7 @@ class NewsletterAiAnalyzerTest {
             });
 
     AiAnalysisResult result =
-        newsletterAiAnalyzer.analyze(newsletterId, "원문", "번역문", "KO", List.of());
+        newsletterAiAnalyzer.analyze(newsletterId, RUN_ID, "원문", "번역문", "KO", List.of());
 
     assertThat(result.title()).isEqualTo("AI 제목");
     assertThat(result.titleI18n()).containsEntry("US", "AI English title");
@@ -182,7 +196,7 @@ class NewsletterAiAnalyzerTest {
         .thenReturn(
             new AnalysisResponse("제목", "요약", List.of(schedule, deadline), List.of(), Map.of()));
 
-    newsletterAiAnalyzer.analyze(newsletterId, "원문", "번역문", "KO", List.of());
+    newsletterAiAnalyzer.analyze(newsletterId, RUN_ID, "원문", "번역문", "KO", List.of());
 
     verify(calendarPreviewRedisService)
         .savePreview(eq(newsletterId), previewEventsCaptor.capture());
@@ -228,7 +242,7 @@ class NewsletterAiAnalyzerTest {
     when(newsletterRepository.findById(newsletterId)).thenReturn(Optional.of(newsletter));
     when(aiNewsletterClient.analyze("원문", "번역문", "KO", newsletter.getDateCandidates(), List.of()))
         .thenReturn(new AnalysisResponse("AI 제목", "AI 요약", List.of(item), List.of(), Map.of()));
-    newsletterAiAnalyzer.analyze(newsletterId, "원문", "번역문", "KO", List.of());
+    newsletterAiAnalyzer.analyze(newsletterId, RUN_ID, "원문", "번역문", "KO", List.of());
 
     verify(calendarPreviewRedisService)
         .savePreview(eq(newsletterId), previewEventsCaptor.capture());
@@ -283,7 +297,7 @@ class NewsletterAiAnalyzerTest {
         .savePreview(eq(newsletterId), anyList());
 
     AiAnalysisResult result =
-        newsletterAiAnalyzer.analyze(newsletterId, "원문", "번역문", "KO", List.of());
+        newsletterAiAnalyzer.analyze(newsletterId, RUN_ID, "원문", "번역문", "KO", List.of());
 
     assertThat(result.title()).isEqualTo("AI 제목");
     assertThat(result.summary()).isEqualTo("AI 요약");
@@ -307,7 +321,8 @@ class NewsletterAiAnalyzerTest {
         .thenReturn(new AnalysisResponse("  ", "  ", List.of(), List.of(), Map.of()));
 
     AiAnalysisResult result =
-        newsletterAiAnalyzer.analyze(newsletterId, "가정통신문 제목\n본문입니다.", "번역 요약 대상", "KO", List.of());
+        newsletterAiAnalyzer.analyze(
+            newsletterId, RUN_ID, "가정통신문 제목\n본문입니다.", "번역 요약 대상", "KO", List.of());
 
     assertThat(result.title()).isEqualTo("가정통신문 제목");
     assertThat(result.summary()).isEqualTo("번역 요약 대상");
@@ -331,7 +346,8 @@ class NewsletterAiAnalyzerTest {
         .thenReturn(new AnalysisResponse("AI 제목", " ", List.of(), List.of(), Map.of()));
 
     AiAnalysisResult result =
-        newsletterAiAnalyzer.analyze(newsletterId, "원문 제목\n본문입니다.", "번역 요약 대상", "KO", List.of());
+        newsletterAiAnalyzer.analyze(
+            newsletterId, RUN_ID, "원문 제목\n본문입니다.", "번역 요약 대상", "KO", List.of());
 
     assertThat(result.title()).isEqualTo("AI 제목");
     assertThat(result.summary()).isEqualTo("번역 요약 대상");
@@ -355,7 +371,8 @@ class NewsletterAiAnalyzerTest {
         .thenReturn(new AnalysisResponse("", "AI 요약", List.of(), List.of(), Map.of()));
 
     AiAnalysisResult result =
-        newsletterAiAnalyzer.analyze(newsletterId, "원문 제목\n본문입니다.", "번역 요약 대상", "KO", List.of());
+        newsletterAiAnalyzer.analyze(
+            newsletterId, RUN_ID, "원문 제목\n본문입니다.", "번역 요약 대상", "KO", List.of());
 
     assertThat(result.title()).isEqualTo("원문 제목");
     assertThat(result.summary()).isEqualTo("AI 요약");
@@ -420,7 +437,7 @@ class NewsletterAiAnalyzerTest {
             });
 
     AiAnalysisResult result =
-        newsletterAiAnalyzer.analyze(newsletterId, "원문", "번역문", "VI", List.of());
+        newsletterAiAnalyzer.analyze(newsletterId, RUN_ID, "원문", "번역문", "VI", List.of());
 
     // title은 2차 검증 결과로 교체됨
     assertThat(result.title()).isEqualTo("[VI-검증] AI 제목");
@@ -469,7 +486,7 @@ class NewsletterAiAnalyzerTest {
         .thenThrow(new RuntimeException("AI 서버 오류"));
 
     AiAnalysisResult result =
-        newsletterAiAnalyzer.analyze(newsletterId, "원문", "번역문", "VI", List.of());
+        newsletterAiAnalyzer.analyze(newsletterId, RUN_ID, "원문", "번역문", "VI", List.of());
 
     // 2차 검증 실패 시 파파고 1차 번역 결과를 그대로 사용
     assertThat(result.title()).isEqualTo("[VI] AI 제목");
@@ -498,7 +515,7 @@ class NewsletterAiAnalyzerTest {
     when(aiNewsletterClient.analyze(eq("원문"), eq("번역문"), eq("KO"), any(), anyList()))
         .thenReturn(new AnalysisResponse("AI 제목", "AI 요약", List.of(), List.of(), Map.of()));
 
-    newsletterAiAnalyzer.analyze(newsletterId, "원문", "번역문", "KO", documents);
+    newsletterAiAnalyzer.analyze(newsletterId, RUN_ID, "원문", "번역문", "KO", documents);
 
     verify(aiNewsletterClient)
         .analyze(eq("원문"), eq("번역문"), eq("KO"), any(), documentsCaptor.capture());

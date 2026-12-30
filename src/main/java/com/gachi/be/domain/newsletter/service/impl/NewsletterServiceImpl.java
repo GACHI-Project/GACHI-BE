@@ -271,10 +271,7 @@ public class NewsletterServiceImpl implements NewsletterService {
     return new NewsletterUploadResponse(saved.getId(), saved.getStatus());
   }
 
-  /**
-   * 가정통신문의 현재 분석 상태와 진행률을 반환. 프론트엔드 스캔 중 화면에서 2초마다 이 API를 호출(폴링)하여 진행률을 표시. TODO : 추후 AI 서버에서 단계별
-   * 콜백을 받으면 세분화 시켜서 진행률 반환 현재는 상태별 고정 진행률로 반환
-   */
+  /** 가정통신문의 현재 분석 상태와 진행률을 반환. 프론트엔드 스캔 중 화면에서 2초마다 이 API를 호출(폴링)하여 진행률을 표시. */
   @Override
   @Transactional(readOnly = true)
   public NewsletterStatusResponse getStatus(Long userId, Long newsletterId) {

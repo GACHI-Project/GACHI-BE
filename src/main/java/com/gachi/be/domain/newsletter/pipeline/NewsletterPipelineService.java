@@ -6,6 +6,7 @@ import com.gachi.be.domain.newsletter.entity.NewsletterPageBlock;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterPausedReason;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterPausedStage;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterSourceType;
+import com.gachi.be.domain.newsletter.entity.enums.ProcessingStage;
 import com.gachi.be.domain.newsletter.pipeline.AiNewsletterClient.DocumentSource;
 import com.gachi.be.domain.newsletter.pipeline.ClovaOcrClient.OcrPageResult;
 import com.gachi.be.domain.newsletter.pipeline.ImagePreprocessor.PreprocessedImage;
@@ -19,6 +20,7 @@ import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
@@ -92,7 +94,10 @@ public class NewsletterPipelineService {
       return;
     }
 
-    newsletterPipelineStatusService.markProcessing(newsletterId);
+    UUID runId = newsletterPipelineStatusService.markProcessing(newsletterId);
+    if (runId == null) {
+      return;
+    }
     log.debug("[Pipeline] PROCESSING 전환 완료. newsletterId={}", newsletterId);
 
     String failureStage = "PIPELINE_START";
@@ -112,12 +117,19 @@ public class NewsletterPipelineService {
           pages.size(),
           newsletterId);
 
+      boolean needsOcr =
+          sourceType == NewsletterSourceType.PDF
+              ? pages.isEmpty()
+              : pages.stream().anyMatch(page -> page.getStatus().needsOcr());
+      if (needsOcr) {
+        newsletterPipelineStatusService.markStage(newsletterId, runId, ProcessingStage.OCR);
+      }
       // 1단계: 페이지 OCR
       if (sourceType == NewsletterSourceType.PDF) {
         if (pages.isEmpty()) {
           // PDF는 OCR을 아직 안 했을 때만 호출한다. (이어서 진행/다시 분석 시에는 저장된 페이지 OCR 결과 재사용)
           failureStage = "CLOVA_OCR";
-          pages = runPdfOcr(newsletterId, newsletter.resolveFileKeys().get(0));
+          pages = runPdfOcr(newsletterId, runId, newsletter.resolveFileKeys().get(0));
         }
       } else {
         for (NewsletterPage page : pages) {
@@ -125,7 +137,7 @@ public class NewsletterPipelineService {
             continue;
           }
           failureStage = "IMAGE_PAGE_OCR";
-          if (!runImagePageOcr(newsletterId, page, pages.size())) {
+          if (!runImagePageOcr(newsletterId, runId, page, pages.size())) {
             return; // PAUSED 전환됨. 사용자가 이어서 진행/건너뛰기를 누르면 이 페이지부터 다시 시작한다.
           }
         }
@@ -135,12 +147,20 @@ public class NewsletterPipelineService {
 
       // 2단계: 전체 원문 → 중복 검사 + 날짜 후보
       failureStage = "OCR_TEXT_PARSE";
+      newsletterPipelineStatusService.markStage(
+          newsletterId, runId, ProcessingStage.TEXT_PROCESSING);
       ocrText = joinPageTexts(pages, NewsletterPage::getOcrText);
       originalText = joinPageTexts(pages, NewsletterPage::getOriginalText);
       if (originalText == null) {
         log.warn("[Pipeline] 모든 페이지에서 글자를 인식하지 못했습니다. newsletterId={}", newsletterId);
         newsletterPipelineStatusService.markFailedWithSnapshot(
-            newsletterId, null, null, null, "NO_RECOGNIZED_PAGE", "모든 페이지에서 글자를 인식하지 못했습니다.");
+            newsletterId,
+            runId,
+            null,
+            null,
+            null,
+            "NO_RECOGNIZED_PAGE",
+            "모든 페이지에서 글자를 인식하지 못했습니다.");
         return;
       }
       log.debug("[Pipeline][STEP4] 전체 원문 생성 완료. length={}chars", originalText.length());
@@ -149,9 +169,9 @@ public class NewsletterPipelineService {
       // 정제는 페이지 OCR 단계에서 끝나므로 중복 검사/날짜 후보 추출만 표시
       log.debug("[Pipeline][STEP5] 중복 검사 및 날짜 후보 추출 시작.");
       String contentHash = newsletterContentHasher.hash(originalText).orElse(null);
-      if (newsletterPipelineStatusService.markFailedIfContentDuplicated(
-          newsletterId, ocrText, originalText, contentHash)) {
-        log.info("[Pipeline] 본문 중복 가정통신문으로 분석을 중단합니다. newsletterId={}", newsletterId);
+      if (newsletterPipelineStatusService.shouldStopAfterContentCheck(
+          newsletterId, runId, ocrText, originalText, contentHash)) {
+        log.info("[Pipeline] 본문 중복 또는 실행 변경으로 분석을 중단합니다. newsletterId={}", newsletterId);
         return;
       }
       newsletterDateCandidateService.extractAndReplace(newsletterId, originalText);
@@ -160,12 +180,16 @@ public class NewsletterPipelineService {
       // 3단계: 페이지 번역
       // 문서 전체 1회 번역 → 페이지별 순차 번역 (실패 시 해당 페이지에서 멈춤)
       failureStage = "PAPAGO_TRANSLATE";
+      if (!KOREAN_LANGUAGE.equals(language)
+          && pages.stream().anyMatch(page -> page.getStatus().needsTranslation())) {
+        newsletterPipelineStatusService.markStage(newsletterId, runId, ProcessingStage.TRANSLATION);
+      }
       log.debug("[Pipeline][STEP6] 페이지별 Papago 번역 시작. language={}", language);
       for (NewsletterPage page : pages) {
         if (!page.getStatus().needsTranslation()) {
           continue;
         }
-        if (!translatePage(newsletterId, page, language, ocrText, originalText)) {
+        if (!translatePage(newsletterId, runId, page, language, ocrText, originalText)) {
           return; // PAUSED 전환됨
         }
       }
@@ -180,6 +204,7 @@ public class NewsletterPipelineService {
 
       // 4단계: AI 분석 (모든 페이지가 정리된 뒤 1회)
       failureStage = "AI_SERVER";
+      newsletterPipelineStatusService.markStage(newsletterId, runId, ProcessingStage.ANALYSIS);
       log.debug("[Pipeline][STEP7] AI 서버 분석 시작.");
       // AI 원본 첨부 목록을 페이지 레코드 기준으로 만든다. (기존: OCR 루프에서 임시 PNG 키를 누적)
       //   newsletter.getLanguage() 대신 위에서 꺼낸 language 변수를 사용한다.
@@ -188,7 +213,7 @@ public class NewsletterPipelineService {
       try {
         aiResult =
             newsletterAiAnalyzer.analyze(
-                newsletterId, originalText, translatedText, language, aiDocuments);
+                newsletterId, runId, originalText, translatedText, language, aiDocuments);
       } catch (ExternalApiException e) {
         log.error(
             "[Pipeline][STEP7] AI 서버 분석 실패. newsletterId={}, stage={}, exceptionType={}, error={}",
@@ -198,19 +223,31 @@ public class NewsletterPipelineService {
             e.getMessage(),
             e);
         newsletterPipelineStatusService.markFailedWithSnapshot(
-            newsletterId, ocrText, originalText, translatedText, failureStage, failureReason(e));
+            newsletterId,
+            runId,
+            ocrText,
+            originalText,
+            translatedText,
+            failureStage,
+            failureReason(e));
+        return;
+      }
+      if (aiResult == null) {
         return;
       }
       log.debug("[Pipeline][STEP7] AI 서버 분석 완료. title={}", aiResult.title());
 
-      newsletterPipelineStatusService.markCompleted(
+      if (!newsletterPipelineStatusService.markCompleted(
           newsletterId,
+          runId,
           ocrText,
           originalText,
           translatedText,
           aiResult.title(),
           aiResult.titleI18n(),
-          aiResult.summary());
+          aiResult.summary())) {
+        return;
+      }
 
       // STEP8: 문화 맥락 안내(FAQ) 선정.
       // markCompleted 이후에 실행하며, 실패하더라도 파이프라인 전체를 실패로 만들지 않는다.
@@ -238,7 +275,13 @@ public class NewsletterPipelineService {
           e.getMessage(),
           e);
       newsletterPipelineStatusService.markFailedWithSnapshot(
-          newsletterId, ocrText, originalText, translatedText, failureStage, failureReason(e));
+          newsletterId,
+          runId,
+          ocrText,
+          originalText,
+          translatedText,
+          failureStage,
+          failureReason(e));
     }
   }
 
@@ -249,7 +292,7 @@ public class NewsletterPipelineService {
    * <p>클로바 호출 자체가 (자동 재시도 후에도) 실패하면 예외를 그대로 던져 문서를 FAILED로 만든다. PDF는 페이지 하나만 다시 OCR할 수 없어서
    * 멈춤(PAUSED) 대신 기존 '다시 분석' 흐름을 쓰기로 했다.
    */
-  private List<NewsletterPage> runPdfOcr(Long newsletterId, String pdfFileKey) {
+  private List<NewsletterPage> runPdfOcr(Long newsletterId, UUID runId, String pdfFileKey) {
     log.debug("[Pipeline][STEP3] PDF Clova OCR 호출 시작. fileKey={}", pdfFileKey);
     List<OcrPageResult> results =
         callWithAutoRetry(
@@ -262,7 +305,7 @@ public class NewsletterPipelineService {
       pageTexts.add(new PageOcrText(result.pageIndex() + 1, pageOcrText, pageOriginalText));
     }
     log.debug("[Pipeline][STEP3] PDF OCR 완료. totalPages={}", pageTexts.size());
-    return newsletterPageService.createPdfPages(newsletterId, pdfFileKey, pageTexts);
+    return newsletterPageService.createPdfPages(newsletterId, runId, pdfFileKey, pageTexts);
   }
 
   /**
@@ -270,8 +313,8 @@ public class NewsletterPipelineService {
    *
    * @return 성공하면 true. 실패해서 문서를 PAUSED로 멈췄으면 false
    */
-  private boolean runImagePageOcr(Long newsletterId, NewsletterPage page, int totalPages)
-      throws IOException {
+  private boolean runImagePageOcr(
+      Long newsletterId, UUID runId, NewsletterPage page, int totalPages) throws IOException {
     int pageNo = page.getPageNo();
     NewsletterPage current = page;
 
@@ -312,8 +355,13 @@ public class NewsletterPipelineService {
           newsletterId,
           pageNo,
           e.getMessage());
-      newsletterPageService.markOcrFailed(page.getId());
-      pause(newsletterId, pageNo, NewsletterPausedStage.OCR, NewsletterPausedReason.OCR_FAILED);
+      newsletterPageService.markOcrFailed(newsletterId, runId, page.getId());
+      pause(
+          newsletterId,
+          runId,
+          pageNo,
+          NewsletterPausedStage.OCR,
+          NewsletterPausedReason.OCR_FAILED);
       return false;
     }
 
@@ -323,15 +371,23 @@ public class NewsletterPipelineService {
     if (pageOriginalText.isBlank()) {
       log.warn(
           "[Pipeline][STEP3] 글자를 인식하지 못해 멈춥니다. newsletterId={}, page={}", newsletterId, pageNo);
-      newsletterPageService.markUnreadable(page.getId());
-      pause(newsletterId, pageNo, NewsletterPausedStage.OCR, NewsletterPausedReason.UNREADABLE);
+      newsletterPageService.markUnreadable(newsletterId, runId, page.getId());
+      pause(
+          newsletterId,
+          runId,
+          pageNo,
+          NewsletterPausedStage.OCR,
+          NewsletterPausedReason.UNREADABLE);
       return false;
     }
 
     // 오버레이 블록: 좌표 기준 이미지 = OCR에 사용한 이미지(display) → 0~1 비율로 저장
     List<NewsletterPageBlock> blocks =
         buildBlocks(result, current.getImageWidth(), current.getImageHeight());
-    newsletterPageService.completeOcr(page.getId(), pageOcrText, pageOriginalText, blocks);
+    if (!newsletterPageService.completeOcr(
+        newsletterId, runId, page.getId(), pageOcrText, pageOriginalText, blocks)) {
+      return false;
+    }
     log.debug(
         "[Pipeline][STEP3] OCR 완료. page={}/{}, length={}chars, blocks={}",
         pageNo,
@@ -348,13 +404,14 @@ public class NewsletterPipelineService {
    */
   private boolean translatePage(
       Long newsletterId,
+      UUID runId,
       NewsletterPage page,
       String language,
       String documentOcrText,
       String documentOriginalText) {
     if (KOREAN_LANGUAGE.equals(language)) {
-      newsletterPageService.completeTranslation(page.getId(), null, null);
-      return true;
+      return newsletterPageService.completeTranslation(
+          newsletterId, runId, page.getId(), null, null);
     }
 
     try {
@@ -369,27 +426,31 @@ public class NewsletterPipelineService {
         for (int i = 0; i < blocks.size(); i++) {
           translated.add(blocks.get(i).withTranslatedText(translatedBlocks.get(i)));
         }
-        newsletterPageService.completeTranslation(
-            page.getId(), String.join(PAGE_SEPARATOR, translatedBlocks), translated);
+        return newsletterPageService.completeTranslation(
+            newsletterId,
+            runId,
+            page.getId(),
+            String.join(PAGE_SEPARATOR, translatedBlocks),
+            translated);
       } else {
         // PDF: 페이지 원문 번역
         String translatedText =
             callWithAutoRetry(
                 "페이지 번역", () -> papagoTranslateClient.translate(page.getOriginalText(), language));
-        newsletterPageService.completeTranslation(page.getId(), translatedText, null);
+        return newsletterPageService.completeTranslation(
+            newsletterId, runId, page.getId(), translatedText, null);
       }
-      log.debug("[Pipeline][STEP6] 페이지 번역 완료. page={}", page.getPageNo());
-      return true;
     } catch (ExternalApiException e) {
       log.warn(
           "[Pipeline][STEP6] 번역 실패로 멈춥니다. newsletterId={}, page={}, error={}",
           newsletterId,
           page.getPageNo(),
           e.getMessage());
-      newsletterPageService.markTranslationFailed(page.getId());
+      newsletterPageService.markTranslationFailed(newsletterId, runId, page.getId());
       // 번역 단계에서 멈추면 원문은 이미 있으므로, 24시간 후 FAILED가 되어도 원문을 볼 수 있게 스냅샷을 함께 저장한다.
       pause(
           newsletterId,
+          runId,
           page.getPageNo(),
           NewsletterPausedStage.TRANSLATION,
           NewsletterPausedReason.TRANSLATION_FAILED,
@@ -471,12 +532,17 @@ public class NewsletterPipelineService {
   }
 
   private void pause(
-      Long newsletterId, int pageNo, NewsletterPausedStage stage, NewsletterPausedReason reason) {
-    pause(newsletterId, pageNo, stage, reason, null, null);
+      Long newsletterId,
+      UUID runId,
+      int pageNo,
+      NewsletterPausedStage stage,
+      NewsletterPausedReason reason) {
+    pause(newsletterId, runId, pageNo, stage, reason, null, null);
   }
 
   private void pause(
       Long newsletterId,
+      UUID runId,
       int pageNo,
       NewsletterPausedStage stage,
       NewsletterPausedReason reason,
@@ -484,7 +550,14 @@ public class NewsletterPipelineService {
       String originalText) {
     boolean paused =
         newsletterPipelineStatusService.markPaused(
-            newsletterId, pageNo, stage, reason, OffsetDateTime.now(clock), ocrText, originalText);
+            newsletterId,
+            runId,
+            pageNo,
+            stage,
+            reason,
+            OffsetDateTime.now(clock),
+            ocrText,
+            originalText);
     log.info(
         "[Pipeline] 파이프라인 멈춤. newsletterId={}, page={}, stage={}, reason={}, paused={}",
         newsletterId,

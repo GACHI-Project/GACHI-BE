@@ -5,6 +5,7 @@ import com.gachi.be.domain.newsletter.entity.Newsletter;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterPausedReason;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterPausedStage;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterStatus;
+import com.gachi.be.domain.newsletter.entity.enums.ProcessingStage;
 import com.gachi.be.domain.newsletter.repository.NewsletterRepository;
 import com.gachi.be.domain.notification.entity.enums.NotificationLevel;
 import com.gachi.be.domain.notification.entity.enums.NotificationType;
@@ -14,6 +15,8 @@ import com.gachi.be.domain.notification.service.NotificationTemplateKey;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -44,27 +47,34 @@ public class NewsletterPipelineStatusService {
   private final NewsletterContentHasher newsletterContentHasher;
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public void markProcessing(Long newsletterId) {
+  public void markStage(Long newsletterId, UUID runId, ProcessingStage stage) {
     newsletterRepository
-        .findById(newsletterId)
-        .ifPresent(
-            newsletter -> {
-              newsletter.startProcessing();
-              newsletterRepository.save(newsletter);
-            });
+        .findByIdForUpdate(newsletterId)
+        .ifPresent(newsletter -> newsletter.changeProcessingStage(runId, stage));
   }
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public boolean markFailedIfContentDuplicated(
-      Long newsletterId, String ocrText, String originalText, String contentHash) {
-    if (contentHash == null || contentHash.isBlank()) {
-      return false;
-    }
-
+  public UUID markProcessing(Long newsletterId) {
     return newsletterRepository
-        .findById(newsletterId)
+        .findByIdForUpdate(newsletterId)
+        .filter(newsletter -> newsletter.getStatus() == NewsletterStatus.PENDING)
         .map(
             newsletter -> {
+              newsletter.startProcessing();
+              return newsletter.getProcessingRunId();
+            })
+        .orElse(null);
+  }
+
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  public boolean shouldStopAfterContentCheck(
+      Long newsletterId, UUID runId, String ocrText, String originalText, String contentHash) {
+    return findCurrentRunForUpdate(newsletterId, runId)
+        .map(
+            newsletter -> {
+              if (contentHash == null || contentHash.isBlank()) {
+                return false;
+              }
               boolean duplicated =
                   hasDuplicateContentHash(newsletterId, newsletter, contentHash)
                       || hasLegacyDuplicateContentHash(newsletterId, newsletter, contentHash);
@@ -76,7 +86,7 @@ public class NewsletterPipelineStatusService {
               newsletterRepository.save(newsletter);
               return duplicated;
             })
-        .orElse(false);
+        .orElse(true);
   }
 
   private boolean hasDuplicateContentHash(
@@ -107,45 +117,36 @@ public class NewsletterPipelineStatusService {
   }
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public void markCompleted(
+  public boolean markCompleted(
       Long newsletterId,
-      String ocrText,
-      String originalText,
-      String translatedText,
-      String title,
-      String summary) {
-    markCompleted(newsletterId, ocrText, originalText, translatedText, title, Map.of(), summary);
-  }
-
-  @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public void markCompleted(
-      Long newsletterId,
+      UUID runId,
       String ocrText,
       String originalText,
       String translatedText,
       String title,
       Map<String, String> titleI18n,
       String summary) {
-    newsletterRepository
-        .findById(newsletterId)
-        .ifPresent(
+    return findCurrentRunForUpdate(newsletterId, runId)
+        .map(
             newsletter -> {
               newsletter.complete(ocrText, originalText, translatedText, title, titleI18n, summary);
               Newsletter saved = newsletterRepository.save(newsletter);
               scheduleAnalysisCompletedNotification(saved);
-            });
+              return true;
+            })
+        .orElse(false);
   }
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public void markFailedWithSnapshot(
       Long newsletterId,
+      UUID runId,
       String ocrText,
       String originalText,
       String translatedText,
       String failureStage,
       String failureReason) {
-    newsletterRepository
-        .findById(newsletterId)
+    findCurrentRunForUpdate(newsletterId, runId)
         .ifPresent(
             newsletter -> {
               newsletter.failWithSnapshot(
@@ -164,15 +165,14 @@ public class NewsletterPipelineStatusService {
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public boolean markPaused(
       Long newsletterId,
+      UUID runId,
       int pausedPageNo,
       NewsletterPausedStage pausedStage,
       NewsletterPausedReason pausedReason,
       OffsetDateTime pausedAt,
       String ocrText,
       String originalText) {
-    return newsletterRepository
-        .findById(newsletterId)
-        .filter(newsletter -> newsletter.getStatus() == NewsletterStatus.PROCESSING)
+    return findCurrentRunForUpdate(newsletterId, runId)
         .map(
             newsletter -> {
               newsletter.pause(
@@ -181,6 +181,24 @@ public class NewsletterPipelineStatusService {
               return true;
             })
         .orElse(false);
+  }
+
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  public boolean saveForCurrentRun(Long newsletterId, UUID runId, Runnable save) {
+    return findCurrentRunForUpdate(newsletterId, runId)
+        .map(
+            newsletter -> {
+              save.run();
+              return true;
+            })
+        .orElse(false);
+  }
+
+  Optional<Newsletter> findCurrentRunForUpdate(Long newsletterId, UUID runId) {
+    return newsletterRepository
+        .findByIdForUpdate(newsletterId)
+        .filter(newsletter -> newsletter.getStatus() == NewsletterStatus.PROCESSING)
+        .filter(newsletter -> runId != null && runId.equals(newsletter.getProcessingRunId()));
   }
 
   private void scheduleAnalysisCompletedNotification(Newsletter newsletter) {

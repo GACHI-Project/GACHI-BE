@@ -9,6 +9,7 @@ import com.gachi.be.domain.newsletter.entity.enums.NewsletterPausedReason;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterPausedStage;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterSourceType;
 import com.gachi.be.domain.newsletter.entity.enums.NewsletterStatus;
+import com.gachi.be.domain.newsletter.entity.enums.ProcessingStage;
 import java.time.OffsetDateTime;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -82,6 +83,37 @@ class NewsletterStatusResponseTest {
         NewsletterStatusResponse.of(newsletter, List.of(done, unreadable, pending));
     assertThat(afterRetry.retryable()).isFalse();
     assertThat(afterRetry.skippable()).isTrue();
+
+    newsletter.startProcessing();
+    newsletter.changeProcessingStage(newsletter.getProcessingRunId(), ProcessingStage.OCR);
+    var resumed = NewsletterStatusResponse.of(newsletter, List.of(done, unreadable, pending));
+    assertThat(resumed.processingStage()).isEqualTo(ProcessingStage.OCR);
+    assertThat(resumed.processedPages()).isEqualTo(1);
+    assertThat(resumed.pausedStage()).isNull();
+  }
+
+  @Test
+  void analysisWaitsForCompletionBeforeReportingOneHundredPercent() {
+    Newsletter document = Newsletter.builder().fileKey("sample.jpg").language("VI").build();
+    document.initPageInfo(NewsletterSourceType.IMAGE, 1);
+    document.startProcessing();
+    document.changeProcessingStage(document.getProcessingRunId(), ProcessingStage.TRANSLATION);
+    var translating = NewsletterStatusResponse.of(document);
+    document.changeProcessingStage(document.getProcessingRunId(), ProcessingStage.ANALYSIS);
+    var analyzing = NewsletterStatusResponse.of(document);
+    assertThat(analyzing.processingStage()).isEqualTo(ProcessingStage.ANALYSIS);
+    assertThat(analyzing.progressPercent()).isLessThan(100);
+    assertThat(analyzing.progressMessage()).isNotEqualTo(translating.progressMessage());
+    var previousRunId = document.getProcessingRunId();
+    document.fail("AI_SERVER", "timeout");
+    document.startProcessing();
+    document.changeProcessingStage(document.getProcessingRunId(), ProcessingStage.OCR);
+    document.changeProcessingStage(previousRunId, ProcessingStage.ANALYSIS);
+    assertThat(NewsletterStatusResponse.of(document).processingStage())
+        .isEqualTo(ProcessingStage.OCR);
+    document.complete("ocr", "원문", "text", "제목", "요약");
+    assertThat(NewsletterStatusResponse.of(document).progressPercent()).isEqualTo(100);
+    assertThat(NewsletterStatusResponse.of(document).processingStage()).isNull();
   }
 
   private NewsletterPage page(int pageNo) {
